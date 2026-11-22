@@ -177,7 +177,7 @@ export const HabitsPage: React.FC<{ refreshKey: number }> = ({
                     {h.title}
                   </p>
                   <p className="text-[11px] text-[#5B6475] truncate mt-0.5">
-                    {h.reminderTime
+                    {h.reminderTrigger === 'wake' ? 'یادآور پس از ثبت بیداری' : h.reminderTime
                       ? `یادآور ${toPersianDigits(h.reminderTime)}`
                       : 'بدون یادآور'}
                     {' · '}

@@ -1,6 +1,7 @@
 import { apiFetch } from './api';
 import { getTehranTodayGregorian } from '../utils/jalali';
 import { AppPageId } from '../types/life';
+import { requiresAssistantDecision } from '../types/assistant';
 import { AssistantActionType, ProposedAssistantAction } from '../utils/lifeLogic';
 
 export const ACTION_TARGET_PAGE: Record<AssistantActionType, AppPageId> = {
@@ -15,6 +16,11 @@ export const ACTION_TARGET_PAGE: Record<AssistantActionType, AppPageId> = {
   log_transaction: 'finance',
   log_sleep: 'lifestyle',
   create_journal: 'journal',
+  remember_fact: 'settings',
+  record_wake: 'lifestyle',
+  create_workspace: 'workspace',
+  revise_workspace: 'workspace',
+  record_receivable_payment: 'workspace',
 };
 
 export const ACTION_LABEL: Record<AssistantActionType, string> = {
@@ -29,11 +35,19 @@ export const ACTION_LABEL: Record<AssistantActionType, string> = {
   log_transaction: 'ثبت تراکنش مالی',
   log_sleep: 'ثبت خواب و بیداری',
   create_journal: 'ثبت در ژورنال',
+  remember_fact: 'ذخیره در حافظه',
+  record_wake: 'ثبت بیداری',
+  create_workspace: 'ساخت صفحهٔ اختصاصی',
+  revise_workspace: 'اصلاح صفحه',
+  record_receivable_payment: 'ثبت پرداخت مشتری',
 };
 
 export async function executeProposedAction(
   action: ProposedAssistantAction
 ): Promise<{ targetPage: AppPageId }> {
+  if (requiresAssistantDecision(action.type)) {
+    throw new Error('پیشنهاد ذخیره‌شده را در گفتگو تأیید کن.');
+  }
   const today = getTehranTodayGregorian();
   const p = action.payload;
 
@@ -52,15 +66,6 @@ export async function executeProposedAction(
     await apiFetch(`/api/tasks/${p.taskId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: 'done' }),
-    });
-  } else if (action.type === 'reschedule_task' && p.taskId) {
-    await apiFetch(`/api/tasks/${p.taskId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        dueDateGregorian: p.dueDateGregorian || today,
-        scheduledTime: p.scheduledTime || null,
-        status: 'scheduled',
-      }),
     });
   } else if (action.type === 'create_event') {
     await apiFetch('/api/calendar', {
@@ -88,16 +93,6 @@ export async function executeProposedAction(
       method: 'POST',
       body: JSON.stringify({
         dateGregorian: p.dateGregorian || today,
-      }),
-    });
-  } else if (action.type === 'create_habit') {
-    await apiFetch('/api/habits', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: p.title || action.summary,
-        frequency: p.frequency || 'daily',
-        targetPerWeek: p.targetPerWeek || 7,
-        reminderTime: p.reminderTime || null,
       }),
     });
   } else if (action.type === 'create_goal') {

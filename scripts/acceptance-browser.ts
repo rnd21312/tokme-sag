@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { chromium, type Browser, type Page } from 'playwright';
+import { formatToman } from '../src/utils/jalali.ts';
+import { startAcceptanceServer } from './fixtures/acceptance-server.ts';
+
+const { origin, close } = await startAcceptanceServer();
+let browser: Browser | undefined;
+const errors: string[] = [];
+
+async function newPage(persona: 'student' | 'merchant', width: number) {
+  assert.ok(browser);
+  const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: width < 769, hasTouch: width < 769 });
+  await context.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await context.addInitScript((value) => {
+    (window as Window & { acceptancePersona?: string }).acceptancePersona = value;
+  }, persona);
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  page.on('pageerror', (error) => errors.push(error.message));
+  return page;
+}
+
+async function signIn(page: Page) {
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'ورود با حساب گوگل' }).click();
+  await page.getByRole('heading', { name: 'دستیار هوشمند', exact: true }).waitFor();
+}
+
+async function send(page: Page, text: string) {
+  await page.getByPlaceholder('به ایجنت بگو چیکار کنه یا بپرس...').fill(text);
+  await page.getByRole('button', { name: 'ارسال پیام به دستیار' }).click();
+}
+
+async function openSection(page: Page, name: string) {
+  await page.getByRole('button', { name: 'باز کردن فهرست بخش‌ها' }).click();
+  await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+}
+
+async function readApi(path: string, persona: 'student' | 'merchant') {
+  return fetch(origin + path, { headers: { Authorization: `Bearer fixture-${persona}` } });
+}
+
+try {
+  browser = await chromium.launch({ channel: process.env.ACCEPTANCE_CHROME_CHANNEL || 'chrome' });
+  const desktop = await newPage('student', 1024);
+  await desktop.goto(origin);
+  await desktop.getByRole('heading', { name: 'این برنامه فقط برای موبایل طراحی شده است.' }).waitFor();
+  await desktop.context().close();
+  console.log('PASS desktop gate (real Chromium, 1024px)');
+
+  const student = await newPage('student', 320);
+  await signIn(student);
+  const profile = await (await readApi('/api/profile', 'student')).json();
+  assert.equal(profile.profile.city, null);
+  assert.equal(profile.profile.university, null);
+  await send(student, 'سلام!');
+  await student.getByText(/دوست داری زندگیت چه شکلی باشه/u).waitFor();
+  await send(student, 'برای مسواک هر شب ساعت ۱۱ یادآوری بذار');
+  await student.getByText(/یادآوری هر روز ساعت 23:00/u).waitFor();
+  await student.getByRole('button', { name: 'تأیید و اجرا' }).click();
+  await student.getByRole('button', { name: 'مشاهده', exact: true }).click();
+  await student.waitForURL('**/habits');
+  await student.getByText('مسواک شب', { exact: true }).waitFor();
+  await student.goBack();
+  await student.waitForURL(origin + '/');
+  await student.reload();
+  await student.getByText(/یادآوری هر روز ساعت 23:00/u).waitFor();
+  assert.equal(await student.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  console.log('PASS student profile, nightly habit, Back, and persisted chat (320px)');
+
+  const merchant = await newPage('merchant', 390);
+  await signIn(merchant);
+  assert.equal((await (await readApi('/api/habits', 'merchant')).json()).habits.length, 0);
+  await send(merchant, 'صفحهٔ طلب مشتری‌ها بساز');
+  await merchant.getByRole('button', { name: 'تأیید و اجرا' }).click();
+  await merchant.getByRole('button', { name: 'مشاهده', exact: true }).click();
+  await merchant.waitForURL(/\/spaces\/\d+$/u);
+  const workspaceUrl = merchant.url();
+  const id = Number(new URL(workspaceUrl).pathname.split('/').at(-1));
+  await merchant.reload();
+  await merchant.getByRole('heading', { name: 'طلب مشتری‌ها' }).waitFor();
+  await merchant.getByLabel('نام مشتری', { exact: true }).fill('سارا');
+  await merchant.getByLabel('مبلغ طلب (تومان)', { exact: true }).fill('۱٬۰۰۰٬۰۰۰');
+  await merchant.getByLabel('سررسید', { exact: true }).fill('2020-02-02');
+  await merchant.getByRole('button', { name: 'ثبت مورد', exact: true }).click();
+  await merchant.getByRole('cell', { name: 'سارا', exact: true }).waitFor();
+  await merchant.getByRole('button', { name: /ثبت پرداخت سارا/u }).click();
+  await merchant.getByLabel('مبلغ دریافتی (تومان)', { exact: true }).fill('۳۰۰٬۰۰۰');
+  await merchant.getByRole('button', { name: 'تأیید پرداخت' }).click();
+  await merchant.getByRole('cell', { name: formatToman(700_000), exact: true }).waitFor();
+  const detail = await (await readApi(`/api/workspaces/${id}`, 'merchant')).json();
+  const recordId = detail.records[0].id;
+  await merchant.getByRole('textbox', { name: 'پیام به ایجنت', exact: true }).fill(`برای طلب سارا ردیف ${recordId} پرداخت ۷۰۰ هزار تومان ثبت کن`);
+  await merchant.getByRole('button', { name: 'ارسال به گفت‌وگو' }).click();
+  await merchant.getByText('پرداخت آمادهٔ تأیید است.', { exact: true }).waitFor();
+  await merchant.getByRole('button', { name: 'تأیید و اجرا' }).click();
+  await merchant.getByText('ذخیره و اعمال شد.', { exact: true }).last().waitFor();
+  await openSection(merchant, 'مدیریت مالی');
+  await merchant.getByRole('heading', { name: 'دفترهای طلب مشتری' }).waitFor();
+  await merchant.getByText(`مانده ${formatToman(0)} · وصول‌شده ${formatToman(1_000_000)}`, { exact: true }).waitFor();
+  assert.equal(await merchant.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  console.log('PASS merchant deep link, record form, partial payment, chat payment, and finance reconciliation (390px)');
+
+  assert.equal((await readApi(`/api/workspaces/${id}`, 'student')).status, 404);
+  await student.goto(workspaceUrl);
+  await student.getByText('صفحه یا مورد پیدا نشد.', { exact: true }).waitFor();
+  const merchantHistory = await (await readApi('/api/assistant/chat', 'merchant')).json();
+  assert.ok(!JSON.stringify(merchantHistory).includes('مسواک'));
+  assert.deepEqual(errors, []);
+  console.log('PASS two-account isolation and no uncaught page errors');
+} finally {
+  await browser?.close();
+  await close();
+}

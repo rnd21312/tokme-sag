@@ -15,6 +15,7 @@ import {
   goals,
   grades,
   habitLogs,
+  habitReminderPlans,
   habits,
   jobApplications,
   journalEntries,
@@ -54,7 +55,11 @@ import {
   requiredFinalScoreToPass,
   suggestRealisticReschedule,
 } from '../utils/lifeLogic.ts';
-import { runSmartAssistant } from './assistant.ts';
+import { addAssistantTurn, decideAssistantAction, listAssistantTurns } from './assistantTurns.ts';
+import { deleteMemory, editMemory, listMemories, memoryInput } from './assistantMemory.ts';
+import { processDueHabitReminders, recordWake } from './habitReminders.ts';
+import { registerWorkspaceRoutes } from './workspaceRoutes.ts';
+import { receivableTotals } from './workspaces.ts';
 import { getVapidConfig, processDueReminders, sendPushToUser } from './push.ts';
 
 export function createApiApp() {
@@ -80,8 +85,8 @@ export function createApiApp() {
       return res.status(401).json({ error: 'Unauthorized cron trigger' });
     }
     try {
-      const summary = await processDueReminders();
-      res.json({ ok: true, ...summary });
+      const [summary, habitReminders] = await Promise.all([processDueReminders(), processDueHabitReminders()]);
+      res.json({ ok: true, ...summary, habitReminders });
     } catch (error) {
       console.error('Cron reminder processing failed:', error);
       res.status(500).json({ error: 'خطا در پردازش یادآوری‌ها.' });
@@ -90,6 +95,15 @@ export function createApiApp() {
 
   // Protected user-scoped routes
   app.use('/api', requireAuth);
+  registerWorkspaceRoutes(app);
+
+  app.post('/api/lifestyle/wake', async (req: AuthRequest, res) => {
+    try {
+      res.json({ day: await recordWake(req.dbUser!.id) });
+    } catch {
+      res.status(500).json({ error: 'ثبت بیداری انجام نشد.' });
+    }
+  });
 
   // ---------------- DASHBOARD ----------------
   app.get('/api/dashboard', async (req: AuthRequest, res) => {
@@ -1392,11 +1406,12 @@ export function createApiApp() {
       const userId = req.dbUser!.id;
       const today = getTehranTodayGregorian();
       const [habitRows, logRows] = await Promise.all([
-        db.select().from(habits).where(eq(habits.userId, userId)),
+        db.select({ habit: habits, reminderTrigger: habitReminderPlans.trigger }).from(habits)
+          .leftJoin(habitReminderPlans, eq(habitReminderPlans.habitId, habits.id)).where(eq(habits.userId, userId)),
         db.select().from(habitLogs).where(eq(habitLogs.userId, userId)),
       ]);
 
-      const enriched = habitRows.map((h) => {
+      const enriched = habitRows.map(({ habit: h, reminderTrigger }) => {
         const hLogs = logRows.filter((l) => l.habitId === h.id);
         const stats = calculateHabitStats(hLogs, today, 30);
         const completedToday = hLogs.some(
@@ -1412,6 +1427,7 @@ export function createApiApp() {
         });
         return {
           ...h,
+          reminderTrigger,
           ...stats,
           completedToday,
           last14Days,
@@ -1725,7 +1741,7 @@ export function createApiApp() {
       const today = getTehranTodayGregorian();
       const monthJalali = getCurrentJalaliMonthKey(today);
 
-      const [txRows, budgetRows] = await Promise.all([
+      const [txRows, budgetRows, workspaceReceivables] = await Promise.all([
         db
           .select()
           .from(transactions)
@@ -1737,6 +1753,7 @@ export function createApiApp() {
           .where(
             and(eq(budgets.userId, userId), eq(budgets.monthJalali, monthJalali))
           ),
+        receivableTotals(userId),
       ]);
 
       const sumByType = (type: string) =>
@@ -1782,6 +1799,7 @@ export function createApiApp() {
           unnecessaryExpense,
         },
         categoryBreakdown,
+        workspaceReceivables,
         transactions: txRows,
         budgets: budgetRows,
       });
@@ -2329,9 +2347,12 @@ export function createApiApp() {
           },
         });
       await db
-        .update(notificationPreferences)
-        .set({ pushEnabled: true, updatedAt: new Date() })
-        .where(eq(notificationPreferences.userId, userId));
+        .insert(notificationPreferences)
+        .values({ userId, pushEnabled: true })
+        .onConflictDoUpdate({
+          target: notificationPreferences.userId,
+          set: { pushEnabled: true, updatedAt: new Date() },
+        });
       res.json({ ok: true });
     } catch (error) {
       console.error('Error subscribing push:', error);
@@ -2377,8 +2398,9 @@ export function createApiApp() {
 
   app.post('/api/push/process-mine', async (req: AuthRequest, res) => {
     try {
-      const summary = await processDueReminders(req.dbUser!.id);
-      res.json(summary);
+      const userId = req.dbUser!.id;
+      const [summary, habitReminders] = await Promise.all([processDueReminders(userId), processDueHabitReminders(userId)]);
+      res.json({ ...summary, habitReminders });
     } catch (error) {
       console.error('Error processing user reminders:', error);
       res.status(500).json({ error: 'خطا در بررسی یادآوری‌های سررسید.' });
@@ -2386,23 +2408,83 @@ export function createApiApp() {
   });
 
   // ---------------- SMART ASSISTANT ----------------
+  app.get('/api/assistant/memory', async (req: AuthRequest, res) => {
+    try {
+      res.json({ memories: await listMemories(req.dbUser!.id) });
+    } catch {
+      res.status(500).json({ error: 'حافظهٔ ایجنت در دسترس نیست.' });
+    }
+  });
+
+  app.patch('/api/assistant/memory/:id', async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    const value = memoryInput(req.body?.topic, req.body?.content);
+    if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647 || !value) {
+      return res.status(400).json({ error: 'موضوع یا متن حافظه نامعتبر است.' });
+    }
+    try {
+      const memory = await editMemory(req.dbUser!.id, id, value);
+      if (!memory) return res.status(404).json({ error: 'مورد پیدا نشد.' });
+      return res.json(memory);
+    } catch {
+      return res.status(500).json({ error: 'ویرایش حافظه انجام نشد.' });
+    }
+  });
+
+  app.delete('/api/assistant/memory/:id', async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647) {
+      return res.status(400).json({ error: 'شناسه نامعتبر است.' });
+    }
+    try {
+      if (!await deleteMemory(req.dbUser!.id, id)) return res.status(404).json({ error: 'مورد پیدا نشد.' });
+      return res.status(204).end();
+    } catch {
+      return res.status(500).json({ error: 'حذف حافظه انجام نشد.' });
+    }
+  });
+
+  app.get('/api/assistant/chat', async (req: AuthRequest, res) => {
+    try {
+      res.json({ turns: await listAssistantTurns(req.dbUser!.id) });
+    } catch (error) {
+      console.error('Assistant history unavailable:', error);
+      res.status(500).json({ error: 'تاریخچهٔ گفتگو در دسترس نیست.' });
+    }
+  });
+
   app.post('/api/assistant/chat', async (req: AuthRequest, res) => {
     try {
-      const { message, history, activePage } = req.body || {};
-      if (!message || !String(message).trim()) {
-        return res.status(400).json({ error: 'متن پیام نمی‌تواند خالی باشد.' });
+      const body = req.body || {};
+      if (Object.hasOwn(body, 'history')) {
+        return res.status(409).json({ error: 'اپ به‌روز شده است. صفحه را دوباره باز کن.' });
       }
-      const reply = await runSmartAssistant({
-        userId: req.dbUser!.id,
-        message: String(message).trim(),
-        history: Array.isArray(history) ? history : [],
-        activePage: typeof activePage === 'string' ? activePage : undefined,
-      });
-      res.json(reply);
-    } catch (error: unknown) {
+      const { message, activePage } = body;
+      if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
+        return res.status(400).json({ error: 'متن پیام باید بین ۱ تا ۴۰۰۰ نویسه باشد.' });
+      }
+      const page = typeof activePage === 'string' && /^(?:[a-z-]{1,24}|workspace-\d{1,10})$/.test(activePage) ? activePage : undefined;
+      res.json(await addAssistantTurn(req.dbUser!.id, message.trim(), page));
+    } catch (error) {
       console.error('Smart assistant error:', error);
-      const msg = (error as Error)?.message || 'خطا در ارتباط با دستیار هوشمند.';
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: 'ارسال پیام انجام نشد. دوباره امتحان کن.' });
+    }
+  });
+
+  app.post('/api/assistant/chat/:id/decision', async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    const decision = req.body?.decision;
+    if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647 || (decision !== 'applied' && decision !== 'dismissed')) {
+      return res.status(400).json({ error: 'درخواست تأیید نامعتبر است.' });
+    }
+    try {
+      const result = await decideAssistantAction(req.dbUser!.id, id, decision);
+      if (result.status === 'missing') return res.status(404).json({ error: 'پیشنهاد پیدا نشد.' });
+      if (result.status === 'stale') return res.status(409).json({ error: 'پیشنهاد دیگر معتبر نیست. دوباره درخواست بده.' });
+      return res.json(result.turn);
+    } catch (error) {
+      console.error('Assistant decision failed:', error);
+      return res.status(500).json({ error: 'ثبت تصمیم انجام نشد. دوباره امتحان کن.' });
     }
   });
 

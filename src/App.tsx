@@ -13,17 +13,10 @@ import { MobileShell } from './components/MobileShell';
 const AppGate: React.FC = () => {
   const isMobile = useIsMobileOnly();
   const { user, loading } = useAuth();
-  const isPreviewShell =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('__preview_shell') === '1';
 
   // Strictly block desktop/laptop viewports before mounting any main UI
   if (!isMobile) {
     return <DesktopBlocker />;
-  }
-
-  if (isPreviewShell) {
-    return <MobileShell />;
   }
 
   if (loading) {
@@ -41,7 +34,7 @@ const AppGate: React.FC = () => {
     return <AuthScreen />;
   }
 
-  return <MobileShell />;
+  return <MobileShell key={user.uid} />;
 };
 
 export default function App() {

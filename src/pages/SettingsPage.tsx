@@ -6,6 +6,7 @@ import { toPersianDigits } from '../utils/jalali';
 import { UserProfile } from '../types/life';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { ErrorBanner, PageLoader } from '../components/SectionState';
+import { AssistantMemorySettings } from '../components/AssistantMemorySettings';
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -392,6 +393,8 @@ export const SettingsPage: React.FC = () => {
           </button>
         </form>
       )}
+
+      <AssistantMemorySettings />
 
       <section className="space-y-2.5 pt-1">
         <button

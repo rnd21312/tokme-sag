@@ -25,6 +25,7 @@ import {
 } from '../lib/agentActions';
 import { formatToman, toPersianDigits } from '../utils/jalali';
 import { AppPageId, HabitItem, ScheduleBlock, TaskItem } from '../types/life';
+import { requiresAssistantDecision, type AssistantTurn } from '../types/assistant';
 import {
   AssistantActionType,
   AssistantWidgetType,
@@ -36,10 +37,37 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   widgets?: AssistantWidgetType[];
+  turnId?: number;
+  workspacePageId?: number;
   proposedAction?: (ProposedAssistantAction & {
     applied?: boolean;
     dismissed?: boolean;
   }) | null;
+}
+
+const welcomeMessage: ChatMessage = {
+  id: 'init',
+  role: 'assistant',
+  text: 'سلام، اینجا می‌تونی از هر چیزی که ذهنت رو درگیر کرده شروع کنی.',
+};
+
+function turnMessages(turn: AssistantTurn): ChatMessage[] {
+  return [
+    { id: `user-${turn.id}`, role: 'user', text: turn.message },
+    {
+      id: `assistant-${turn.id}`,
+      role: 'assistant',
+      turnId: turn.id,
+      workspacePageId: turn.workspacePageId,
+      text: turn.reply,
+      widgets: turn.widgets,
+      proposedAction: turn.proposedAction && {
+        ...turn.proposedAction,
+        applied: turn.decision === 'applied',
+        dismissed: turn.decision === 'dismissed',
+      },
+    },
+  ];
 }
 
 interface LiveContextData {
@@ -87,45 +115,68 @@ const ACTION_ICONS: Record<
   log_transaction: Wallet,
   log_sleep: Moon,
   create_journal: FileBarChart,
+  remember_fact: FileBarChart,
+  record_wake: Moon,
+  create_workspace: FileBarChart,
+  revise_workspace: FileBarChart,
+  record_receivable_payment: Wallet,
 };
 
 const QUICK_PROMPTS = [
   'امروز چه کارهایی دارم؟',
   'عقب‌افتاده‌ها رو بچین',
-  'وضعیت فیزیک ۱ چطوره؟',
+  'یک یادداشت برای امروز ثبت کن',
   'این ماه چقدر خرج کردم؟',
   'عادت‌های امروز رو نشون بده',
 ];
 
 export const AssistantPage: React.FC<{
+  active: boolean;
   refreshKey?: number;
   onDataMutated: () => void;
   onOpenQuickTask?: () => void;
   onNavigate?: (page: AppPageId) => void;
-  pendingPrompt?: string | null;
+  onOpenWorkspace?: (id: number) => void;
+  pendingPrompt?: { text: string; page: string } | null;
   onClearPendingPrompt?: () => void;
 }> = ({
+  active,
   refreshKey = 0,
   onDataMutated,
   onOpenQuickTask,
   onNavigate,
+  onOpenWorkspace,
   pendingPrompt,
   onClearPendingPrompt,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'init',
-      role: 'assistant',
-      text: 'سلام. من ایجنت مدیریت زندگی تو هستم؛ مستقیم بگو چه کاری ثبت کنم، کدوم کار انجام شد، چقدر خرج کردی یا وضعیت امروزت رو بررسی کنم.',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage]);
+  const [historyReady, setHistoryReady] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [liveData, setLiveData] = useState<LiveContextData | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [trayOpen, setTrayOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const consumedPromptRef = useRef<string | null>(null);
+  const consumedPromptRef = useRef<typeof pendingPrompt>(null);
+
+  useEffect(() => {
+    if (!active || historyReady) return;
+    const controller = new AbortController();
+    setHistoryError(false);
+    void apiFetch<{ turns: AssistantTurn[] }>('/api/assistant/chat', { signal: controller.signal })
+      .then(({ turns }) => {
+        if (controller.signal.aborted) return;
+        setMessages([welcomeMessage, ...turns.flatMap(turnMessages)]);
+        setHistoryReady(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoryError(true);
+      });
+    return () => controller.abort();
+  }, [active, historyReady, historyRetry]);
 
   const loadLiveContext = useCallback(async () => {
     try {
@@ -163,17 +214,17 @@ export const AssistantPage: React.FC<{
   }, []);
 
   useEffect(() => {
-    loadLiveContext();
-  }, [loadLiveContext, refreshKey]);
+    if (active) void loadLiveContext();
+  }, [active, loadLiveContext, refreshKey]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
+    if (active) endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [active, messages, loading]);
 
   const sendMessage = useCallback(
-    async (textToSend: string) => {
+    async (textToSend: string, activePage: string = 'assistant') => {
       const trimmed = textToSend.trim();
-      if (!trimmed || loading) return;
+      if (!trimmed || loading || !historyReady) return;
 
       setTrayOpen(false);
       const userMsg: ChatMessage = {
@@ -181,34 +232,19 @@ export const AssistantPage: React.FC<{
         role: 'user',
         text: trimmed,
       };
-      const nextHistory = [...messages, userMsg];
-      setMessages(nextHistory);
+      setMessages((prev) => [...prev, userMsg]);
       setInput('');
       setLoading(true);
 
       try {
-        const res = await apiFetch<{
-          reply: string;
-          widgets?: AssistantWidgetType[];
-          proposedAction: ChatMessage['proposedAction'];
-        }>('/api/assistant/chat', {
+        const res = await apiFetch<AssistantTurn>('/api/assistant/chat', {
           method: 'POST',
           body: JSON.stringify({
             message: trimmed,
-            history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-            activePage: 'assistant',
+            activePage,
           }),
         });
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-ai`,
-            role: 'assistant',
-            text: res.reply,
-            widgets: Array.isArray(res.widgets) ? res.widgets : [],
-            proposedAction: res.proposedAction,
-          },
-        ]);
+        setMessages((prev) => [...prev.filter((m) => m.id !== userMsg.id), ...turnMessages(res)]);
       } catch (err: unknown) {
         setMessages((prev) => [
           ...prev,
@@ -222,47 +258,44 @@ export const AssistantPage: React.FC<{
         setLoading(false);
       }
     },
-    [loading, messages]
+    [historyReady, loading]
   );
 
   useEffect(() => {
-    if (pendingPrompt && consumedPromptRef.current !== pendingPrompt && !loading) {
+    if (pendingPrompt && consumedPromptRef.current !== pendingPrompt && !loading && historyReady) {
       consumedPromptRef.current = pendingPrompt;
       const prompt = pendingPrompt;
       onClearPendingPrompt?.();
-      sendMessage(prompt);
+      void sendMessage(prompt.text, prompt.page);
     }
-  }, [pendingPrompt, loading, onClearPendingPrompt, sendMessage]);
+  }, [pendingPrompt, loading, historyReady, onClearPendingPrompt, sendMessage]);
 
-  const confirmAction = async (
-    msgId: string,
-    action: NonNullable<ChatMessage['proposedAction']>
-  ) => {
-    setApplyingId(msgId);
+  const decideAction = async (message: ChatMessage, decision: 'applied' | 'dismissed') => {
+    const action = message.proposedAction;
+    if (!action || applyingId) return;
+    setApplyingId(message.id);
+    setDecisionError(null);
     try {
-      await executeProposedAction(action);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === msgId && m.proposedAction
-            ? { ...m, proposedAction: { ...m.proposedAction, applied: true } }
-            : m
-        )
-      );
-      onDataMutated();
-      loadLiveContext();
+      if (requiresAssistantDecision(action.type)) {
+        if (!message.turnId) throw new Error('این پیشنهاد دیگر معتبر نیست.');
+        const turn = await apiFetch<AssistantTurn>(`/api/assistant/chat/${message.turnId}/decision`, {
+          method: 'POST', body: JSON.stringify({ decision }),
+        });
+        setMessages((prev) => prev.map((m) => m.id === message.id ? turnMessages(turn)[1] : m));
+        if (action.type === 'record_wake' && decision === 'applied') {
+          void apiFetch('/api/push/process-mine', { method: 'POST' }).catch(() => {});
+        }
+      } else {
+        if (decision === 'applied') await executeProposedAction(action);
+        setMessages((prev) => prev.map((m) => m.id === message.id
+          ? { ...m, proposedAction: { ...action, [decision]: true } } : m));
+      }
+      if (decision === 'applied') onDataMutated();
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : 'ثبت تصمیم انجام نشد.');
     } finally {
       setApplyingId(null);
     }
-  };
-
-  const dismissAction = (msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId && m.proposedAction
-          ? { ...m, proposedAction: { ...m.proposedAction, dismissed: true } }
-          : m
-      )
-    );
   };
 
   const toggleTaskInline = async (task: TaskItem) => {
@@ -637,7 +670,8 @@ export const AssistantPage: React.FC<{
                         {targetPage && onNavigate && (
                           <button
                             type="button"
-                            onClick={() => onNavigate(targetPage)}
+                            onClick={() => m.workspacePageId && onOpenWorkspace
+                              ? onOpenWorkspace(m.workspacePageId) : onNavigate(targetPage)}
                             className="text-[11px] font-bold text-[#0891B2] inline-flex items-center gap-0.5"
                           >
                             <span>مشاهده</span>
@@ -649,8 +683,8 @@ export const AssistantPage: React.FC<{
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={applyingId === m.id}
-                          onClick={() => confirmAction(m.id, m.proposedAction!)}
+                          disabled={applyingId !== null}
+                          onClick={() => void decideAction(m, 'applied')}
                           className="flex-1 min-h-[40px] px-3 rounded-[14px] btn-dark text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
                         >
                           <Check className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />
@@ -660,7 +694,8 @@ export const AssistantPage: React.FC<{
                         </button>
                         <button
                           type="button"
-                          onClick={() => dismissAction(m.id)}
+                          disabled={applyingId !== null}
+                          onClick={() => void decideAction(m, 'dismissed')}
                           aria-label="رد کردن اقدام پیشنهادی"
                           className="min-h-[40px] px-3 rounded-[14px] bg-white text-[#5B6475] text-xs font-semibold flex items-center justify-center gap-1"
                         >
@@ -684,6 +719,12 @@ export const AssistantPage: React.FC<{
             </div>
           )}
           <div ref={endRef} />
+          {decisionError && <p role="alert" className="text-sm text-red-700">{decisionError}</p>}
+          {historyError && (
+            <button type="button" className="text-sm text-red-700" onClick={() => setHistoryRetry((n) => n + 1)}>
+              تاریخچه در دسترس نیست. تلاش دوباره
+            </button>
+          )}
         </div>
       </div>
 
@@ -744,6 +785,7 @@ export const AssistantPage: React.FC<{
             <button
               key={q}
               type="button"
+              disabled={loading || !historyReady}
               onClick={() => sendMessage(q)}
               className="min-h-[34px] px-3 rounded-[14px] bg-white border border-[#E5EBF1] text-[11px] font-bold text-[#0E1116] whitespace-nowrap shrink-0 active:scale-[0.97] transition-transform"
             >
@@ -788,7 +830,7 @@ export const AssistantPage: React.FC<{
 
           <button
             type="submit"
-            disabled={loading || !input.trim()}
+            disabled={loading || !historyReady || !input.trim()}
             aria-label="ارسال پیام به دستیار"
             className="w-10 h-10 icon-well-dark flex items-center justify-center shrink-0 disabled:opacity-35 active:scale-95 transition-transform"
           >

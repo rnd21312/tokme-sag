@@ -13,6 +13,7 @@ export type AppPageId =
   | 'journal'
   | 'weekly'
   | 'assistant'
+  | 'workspace'
   | 'settings';
 
 export interface UserProfile {
@@ -166,6 +167,7 @@ export interface HabitItem {
   frequency: string;
   targetPerWeek: number;
   reminderTime: string | null;
+  reminderTrigger?: 'fixed' | 'wake' | null;
   isPaused: boolean;
   category: string;
   currentStreak: number;

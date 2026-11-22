@@ -34,6 +34,7 @@ export const LifestylePage: React.FC<{ refreshKey: number }> = ({
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  const [wakeStatus, setWakeStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
   const [sleepTime, setSleepTime] = useState('00:00');
   const [wakeTime, setWakeTime] = useState('07:30');
@@ -86,6 +87,17 @@ export const LifestylePage: React.FC<{ refreshKey: number }> = ({
     load();
   };
 
+  const checkInWake = async () => {
+    setWakeStatus('saving');
+    try {
+      await apiFetch('/api/lifestyle/wake', { method: 'POST' });
+      setWakeStatus('saved');
+      void apiFetch('/api/push/process-mine', { method: 'POST' }).catch(() => {});
+    } catch {
+      setWakeStatus('error');
+    }
+  };
+
   if (loading) return <PageLoader label="در حال بارگذاری وضعیت روزانه..." />;
   if (error) return <ErrorBanner message={error} onRetry={load} />;
   if (!data) return null;
@@ -108,6 +120,12 @@ export const LifestylePage: React.FC<{ refreshKey: number }> = ({
           <Plus className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      <button type="button" className="btn-dark w-full rounded-[18px] px-4 py-3 text-sm"
+        disabled={wakeStatus === 'saving' || wakeStatus === 'saved'} onClick={() => void checkInWake()}>
+        {wakeStatus === 'saved' ? 'بیداری امروز ثبت شد' : wakeStatus === 'saving' ? 'در حال ثبت…' : 'الان بیدار شدم'}
+      </button>
+      {wakeStatus === 'error' && <p role="alert" className="text-xs text-red-700">ثبت بیداری انجام نشد. دوباره تلاش کن.</p>}
 
       {/* Sleep Trend Insight */}
       <div className="card-dark rounded-[24px] p-4 space-y-1.5">

@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
-import { users } from './schema.ts';
-import { bootstrapUserInitialData } from './seed.ts';
+import { userProfiles, users } from './schema.ts';
 
 export async function getOrCreateUser(
   uid: string,
@@ -9,33 +8,23 @@ export async function getOrCreateUser(
   displayName: string | null = null
 ) {
   try {
-    const result = await db
-      .insert(users)
-      .values({
-        uid,
-        email,
-        displayName,
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          email,
-          ...(displayName ? { displayName } : {}),
-        },
-      })
-      .returning();
+    return await db.transaction(async (tx) => {
+      const [user] = await tx
+        .insert(users)
+        .values({ uid, email, displayName })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: { email, ...(displayName ? { displayName } : {}) },
+        })
+        .returning();
 
-    const user = result[0];
-    if (user && !user.bootstrapped) {
-      await bootstrapUserInitialData(user.id);
-      const updated = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, user.id));
-      return updated[0] || user;
-    }
+      await tx
+        .insert(userProfiles)
+        .values({ userId: user.id })
+        .onConflictDoNothing({ target: userProfiles.userId });
 
-    return user;
+      return user;
+    });
   } catch (error) {
     console.error('Database error in getOrCreateUser:', error);
     throw new Error('خطا در بازیابی یا ثبت اطلاعات کاربر.', { cause: error });

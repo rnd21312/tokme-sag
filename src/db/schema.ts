@@ -1,6 +1,8 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
+  primaryKey,
   integer,
   jsonb,
   pgTable,
@@ -8,7 +10,10 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import type { AssistantTurnContent } from '../types/assistant.ts';
+import type { WorkspaceDefinition, WorkspaceValues } from '../types/workspace.ts';
 
 // 1. Users
 export const users = pgTable('users', {
@@ -19,6 +24,45 @@ export const users = pgTable('users', {
   bootstrapped: boolean('bootstrapped').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const assistantTurns = pgTable('assistant_turns', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
+  message: text('message').notNull(),
+  content: jsonb('content').$type<AssistantTurnContent>().notNull(),
+  decision: text('decision', { enum: ['applied', 'dismissed'] }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index('assistant_turns_user_id_id_idx').on(table.userId, table.id)]);
+
+export const assistantMemories = pgTable('assistant_memories', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
+  topic: text('topic').notNull(),
+  content: text('content').notNull(),
+  sourceTurnId: integer('source_turn_id').references(() => assistantTurns.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index('assistant_memories_user_id_idx').on(table.userId, table.id)]);
+
+export const customPages = pgTable('custom_pages', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
+  definition: jsonb('definition').$type<WorkspaceDefinition>().notNull(),
+  version: integer('version').default(1).notNull(),
+}, (table) => [index('custom_pages_user_id_idx').on(table.userId, table.id)]);
+
+export const customRecords = pgTable('custom_records', {
+  id: serial('id').primaryKey(),
+  pageId: integer('page_id').references(() => customPages.id, { onDelete: 'cascade' }).notNull(),
+  values: jsonb('values').$type<WorkspaceValues>().notNull(),
+}, (table) => [index('custom_records_page_id_idx').on(table.pageId, table.id)]);
+
+export const receivablePayments = pgTable('receivable_payments', {
+  id: serial('id').primaryKey(),
+  recordId: integer('record_id').references(() => customRecords.id, { onDelete: 'cascade' }).notNull(),
+  amountToman: integer('amount_toman').notNull(),
+  requestKey: text('request_key').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [uniqueIndex('receivable_payments_record_request_idx').on(table.recordId, table.requestKey)]);
 
 // 2. UserProfile
 export const userProfiles = pgTable('user_profiles', {
@@ -291,6 +335,24 @@ export const habits = pgTable('habits', {
   category: text('category').notNull().default('personal'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const habitReminderPlans = pgTable('habit_reminder_plans', {
+  habitId: integer('habit_id').primaryKey().references(() => habits.id, { onDelete: 'cascade' }),
+  trigger: text('trigger', { enum: ['fixed', 'wake'] }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const wakeCheckIns = pgTable('wake_check_ins', {
+  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
+  day: text('day').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.day] })]);
+
+export const habitReminderDeliveries = pgTable('habit_reminder_deliveries', {
+  habitId: integer('habit_id').references(() => habitReminderPlans.habitId, { onDelete: 'cascade' }).notNull(),
+  day: text('day').notNull(),
+  status: text('status', { enum: ['claimed', 'sent', 'failed'] }).notNull().default('claimed'),
+}, (table) => [primaryKey({ columns: [table.habitId, table.day] })]);
 
 // 17. HabitLog
 export const habitLogs = pgTable('habit_logs', {

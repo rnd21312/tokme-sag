@@ -415,7 +415,12 @@ export type AssistantActionType =
   | 'create_goal'
   | 'log_transaction'
   | 'log_sleep'
-  | 'create_journal';
+  | 'create_journal'
+  | 'remember_fact'
+  | 'record_wake'
+  | 'create_workspace'
+  | 'revise_workspace'
+  | 'record_receivable_payment';
 
 export type AssistantWidgetType =
   | 'today_tasks'

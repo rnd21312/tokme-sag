@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AppPageId } from '../types/life';
 import { apiFetch } from '../lib/api';
+import { pageFromLocation, pagePath, workspaceIdFromLocation, workspacePath } from '../utils/appRoutes';
 import { DynamicBottomBar } from './DynamicBottomBar';
 import { QuickTaskModal } from './QuickTaskModal';
 import { OfflineIndicator } from './PWAInstallButton';
@@ -38,7 +39,10 @@ import { LifestylePage } from '../pages/LifestylePage';
 import { JournalPage } from '../pages/JournalPage';
 import { WeeklyReviewPage } from '../pages/WeeklyReviewPage';
 import { AssistantPage } from '../pages/AssistantPage';
-import { SettingsPage } from '../pages/SettingsPage';
+import { PageLoader } from './SectionState';
+
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })));
+const WorkspacePage = lazy(() => import('../pages/WorkspacePage').then(({ WorkspacePage }) => ({ default: WorkspacePage })));
 
 const PAGE_TITLES: Record<AppPageId, string> = {
   assistant: 'دستیار هوشمند',
@@ -52,10 +56,11 @@ const PAGE_TITLES: Record<AppPageId, string> = {
   projects: 'پروژه‌ها',
   career: 'کار و یادگیری',
   lifestyle: 'سلامت و خواب',
-  journal: 'ژورنال',
+  journal: 'یادداشت‌ها',
   weekly: 'گزارش هفتگی',
   dashboard: 'نمای کلی',
   settings: 'تنظیمات',
+  workspace: 'فضاهای من',
 };
 
 const MENU_ITEMS: Array<{
@@ -64,30 +69,43 @@ const MENU_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'assistant', label: 'دستیار هوشمند', icon: Bot },
+  { id: 'calendar', label: 'تقویم شمسی', icon: CalendarDays },
+  { id: 'journal', label: 'یادداشت‌ها', icon: BookOpen },
+  { id: 'workspace', label: 'فضاهای من', icon: LayoutGrid },
   { id: 'daily', label: 'برنامه هفتگی', icon: Clock },
   { id: 'tasks', label: 'وظایف', icon: CheckSquare },
   { id: 'habits', label: 'عادت‌ها', icon: Repeat },
   { id: 'university', label: 'دانشگاه', icon: GraduationCap },
   { id: 'finance', label: 'مدیریت مالی', icon: Wallet },
-  { id: 'calendar', label: 'تقویم شمسی', icon: CalendarDays },
   { id: 'goals', label: 'اهداف', icon: Target },
   { id: 'projects', label: 'پروژه‌ها', icon: FolderKanban },
   { id: 'career', label: 'کار و یادگیری', icon: Briefcase },
   { id: 'lifestyle', label: 'سلامت و خواب', icon: Activity },
-  { id: 'journal', label: 'ژورنال', icon: BookOpen },
   { id: 'weekly', label: 'گزارش هفتگی', icon: FileBarChart },
   { id: 'dashboard', label: 'نمای کلی', icon: Compass },
   { id: 'settings', label: 'تنظیمات', icon: Settings },
 ];
 
 export const MobileShell: React.FC = () => {
-  const [activePage, setActivePage] = useState<AppPageId>('assistant');
+  const [activePage, setActivePage] = useState(() => pageFromLocation(window.location));
+  const [workspaceId, setWorkspaceId] = useState(() => workspaceIdFromLocation(window.location));
   const [menuOpen, setMenuOpen] = useState(false);
   const [quickTaskOpen, setQuickTaskOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [pendingAgentPrompt, setPendingAgentPrompt] = useState<string | null>(null);
+  const [pendingAgentPrompt, setPendingAgentPrompt] = useState<{ text: string; page: string } | null>(null);
 
   const triggerRefresh = () => setRefreshKey((k) => k + 1);
+
+  useEffect(() => {
+    const syncPage = () => {
+      setActivePage(pageFromLocation(window.location));
+      setWorkspaceId(workspaceIdFromLocation(window.location));
+      setMenuOpen(false);
+    };
+
+    window.addEventListener('popstate', syncPage);
+    return () => window.removeEventListener('popstate', syncPage);
+  }, []);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
@@ -120,15 +138,17 @@ export const MobileShell: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  const navigate = (page: AppPageId) => {
+  const navigate = (page: AppPageId, id?: number) => {
+    const path = page === 'workspace' ? workspacePath(id) : pagePath(page);
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
     setActivePage(page);
+    setWorkspaceId(page === 'workspace' ? id ?? null : null);
     setMenuOpen(false);
   };
 
   const openChatWithPrompt = (prompt: string) => {
-    setPendingAgentPrompt(prompt);
-    setActivePage('assistant');
-    setMenuOpen(false);
+    setPendingAgentPrompt({ text: prompt, page: activePage === 'workspace' && workspaceId ? `workspace-${workspaceId}` : activePage });
+    navigate('assistant');
   };
 
   const isChatMode = activePage === 'assistant';
@@ -180,18 +200,19 @@ export const MobileShell: React.FC = () => {
       <OfflineIndicator />
 
       {/* Main Content Workspace */}
-      {isChatMode ? (
-        <main className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col">
+        <main hidden={!isChatMode} className={isChatMode ? 'flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col' : 'hidden'}>
           <AssistantPage
+          active={isChatMode}
             refreshKey={refreshKey}
             onDataMutated={triggerRefresh}
             onOpenQuickTask={() => setQuickTaskOpen(true)}
             onNavigate={navigate}
+          onOpenWorkspace={(id) => navigate('workspace', id)}
             pendingPrompt={pendingAgentPrompt}
             onClearPendingPrompt={() => setPendingAgentPrompt(null)}
           />
         </main>
-      ) : (
+      {!isChatMode && (
         <>
           <main className="flex-1 min-h-0 overflow-y-auto w-full max-w-md mx-auto px-4 py-3 pb-4">
             {activePage === 'dashboard' && (
@@ -219,7 +240,14 @@ export const MobileShell: React.FC = () => {
             {activePage === 'habits' && <HabitsPage refreshKey={refreshKey} />}
             {activePage === 'projects' && <ProjectsPage refreshKey={refreshKey} />}
             {activePage === 'career' && <CareerPage refreshKey={refreshKey} />}
-            {activePage === 'finance' && <FinancePage refreshKey={refreshKey} />}
+            {activePage === 'finance' && <FinancePage refreshKey={refreshKey} onOpenWorkspace={(id) => navigate('workspace', id)} />}
+            {activePage === 'workspace' && (
+              <Suspense fallback={<PageLoader label="در حال بارگذاری فضا…" />}>
+                <WorkspacePage key={workspaceId ?? 'list'} pageId={workspaceId} refreshKey={refreshKey}
+                  onOpenWorkspace={(id) => navigate('workspace', id)} onBack={() => navigate('workspace')}
+                  onOpenChat={() => navigate('assistant')} onDataMutated={triggerRefresh} />
+              </Suspense>
+            )}
             {activePage === 'lifestyle' && <LifestylePage refreshKey={refreshKey} />}
             {activePage === 'journal' && <JournalPage refreshKey={refreshKey} />}
             {activePage === 'weekly' && (
@@ -228,13 +256,14 @@ export const MobileShell: React.FC = () => {
                 onOpenChatWithPrompt={openChatWithPrompt}
               />
             )}
-            {activePage === 'settings' && <SettingsPage />}
+            {activePage === 'settings' && (
+              <Suspense fallback={<PageLoader label="در حال بارگذاری تنظیمات…" />}>
+                <SettingsPage />
+              </Suspense>
+            )}
           </main>
 
           <DynamicBottomBar
-            activePage={activePage}
-            onDataMutated={triggerRefresh}
-            onNavigate={navigate}
             onOpenChatWithPrompt={openChatWithPrompt}
           />
         </>

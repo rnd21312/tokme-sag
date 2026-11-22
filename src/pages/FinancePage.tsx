@@ -53,10 +53,12 @@ interface FinanceResponse {
     category: string;
     limitToman: number;
   }>;
+  workspaceReceivables?: Array<{ pageId: number; title: string; paid: number; remaining: number }>;
 }
 
-export const FinancePage: React.FC<{ refreshKey: number }> = ({
+export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: number) => void }> = ({
   refreshKey,
+  onOpenWorkspace,
 }) => {
   const [data, setData] = useState<FinanceResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,6 +152,19 @@ export const FinancePage: React.FC<{ refreshKey: number }> = ({
           <Plus className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      {data.workspaceReceivables && data.workspaceReceivables.length > 0 && (
+        <section className="card-surface rounded-xl p-3 space-y-2">
+          <h3 className="text-sm font-bold">دفترهای طلب مشتری</h3>
+          {data.workspaceReceivables.map(({ pageId, title, paid, remaining }) => (
+            <button key={pageId} type="button" onClick={() => onOpenWorkspace(pageId)}
+              className="block min-h-11 w-full border-t py-2 text-right">
+              <span className="block break-words text-sm font-bold text-[#0E6575]">{title}</span>
+              <span className="block text-xs">مانده {formatToman(remaining)} · وصول‌شده {formatToman(paid)}</span>
+            </button>
+          ))}
+        </section>
+      )}
 
       {/* 2-Column Editorial Balance Grid */}
       <div className="grid grid-cols-2 gap-3">

@@ -146,7 +146,7 @@ export async function processDueReminders(targetUserId?: number) {
       body: task.scheduledTime
         ? `ساعت برنامه‌ریزی‌شده: ${task.scheduledTime} — وضعیت را مشخص کنید.`
         : 'این وظیفه در انتظار پیگیری شماست.',
-      url: '/?tab=tasks',
+      url: '/tasks',
       taskId: task.id,
       tag: `task-${task.id}`,
     });
