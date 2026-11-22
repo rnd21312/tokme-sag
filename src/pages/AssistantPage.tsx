@@ -1,0 +1,801 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUp,
+  Bot,
+  CalendarDays,
+  Check,
+  CheckSquare,
+  ChevronLeft,
+  Clock,
+  Compass,
+  FileBarChart,
+  GraduationCap,
+  Moon,
+  Plus,
+  Repeat,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { apiFetch } from '../lib/api';
+import {
+  ACTION_LABEL,
+  ACTION_TARGET_PAGE,
+  executeProposedAction,
+} from '../lib/agentActions';
+import { formatToman, toPersianDigits } from '../utils/jalali';
+import { AppPageId, HabitItem, ScheduleBlock, TaskItem } from '../types/life';
+import {
+  AssistantActionType,
+  AssistantWidgetType,
+  ProposedAssistantAction,
+} from '../utils/lifeLogic';
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  widgets?: AssistantWidgetType[];
+  proposedAction?: (ProposedAssistantAction & {
+    applied?: boolean;
+    dismissed?: boolean;
+  }) | null;
+}
+
+interface LiveContextData {
+  todayJalaliFull: string;
+  todayWeekday: string;
+  todayRemainingCount: number;
+  todayDoneCount: number;
+  todayTasks: TaskItem[];
+  overdueTasks: TaskItem[];
+  todaySchedules: ScheduleBlock[];
+  physicsCourse: {
+    id: number;
+    name: string;
+    previousGrade: number | null;
+    notes: string | null;
+  } | null;
+  directMessage: string;
+  habits?: HabitItem[];
+  todayGregorian?: string;
+  financeSummary?: {
+    totalExpense: number | null;
+    totalIncome: number | null;
+    balance: number | null;
+  };
+  weeklySummary?: {
+    adherenceRate: number | null;
+    tasksDone: number;
+    tasksScheduledTotal: number;
+    mainBottleneck: string;
+  };
+}
+
+const ACTION_ICONS: Record<
+  AssistantActionType,
+  React.ComponentType<{ className?: string }>
+> = {
+  create_task: CheckSquare,
+  complete_task: Check,
+  reschedule_task: Clock,
+  create_event: CalendarDays,
+  add_schedule_block: Clock,
+  toggle_habit: Repeat,
+  create_habit: Repeat,
+  create_goal: Compass,
+  log_transaction: Wallet,
+  log_sleep: Moon,
+  create_journal: FileBarChart,
+};
+
+const QUICK_PROMPTS = [
+  'امروز چه کارهایی دارم؟',
+  'عقب‌افتاده‌ها رو بچین',
+  'وضعیت فیزیک ۱ چطوره؟',
+  'این ماه چقدر خرج کردم؟',
+  'عادت‌های امروز رو نشون بده',
+];
+
+export const AssistantPage: React.FC<{
+  refreshKey?: number;
+  onDataMutated: () => void;
+  onOpenQuickTask?: () => void;
+  onNavigate?: (page: AppPageId) => void;
+  pendingPrompt?: string | null;
+  onClearPendingPrompt?: () => void;
+}> = ({
+  refreshKey = 0,
+  onDataMutated,
+  onOpenQuickTask,
+  onNavigate,
+  pendingPrompt,
+  onClearPendingPrompt,
+}) => {
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'init',
+      role: 'assistant',
+      text: 'سلام. من ایجنت مدیریت زندگی تو هستم؛ مستقیم بگو چه کاری ثبت کنم، کدوم کار انجام شد، چقدر خرج کردی یا وضعیت امروزت رو بررسی کنم.',
+    },
+  ]);
+  const [liveData, setLiveData] = useState<LiveContextData | null>(null);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const consumedPromptRef = useRef<string | null>(null);
+
+  const loadLiveContext = useCallback(async () => {
+    try {
+      const [dash, habitsRes, finRes, weeklyRes] = await Promise.all([
+        apiFetch<LiveContextData>('/api/dashboard'),
+        apiFetch<{ todayGregorian: string; habits: HabitItem[] }>('/api/habits').catch(
+          () => null
+        ),
+        apiFetch<{
+          summary: {
+            totalExpense: number | null;
+            totalIncome: number | null;
+            balance: number | null;
+          };
+        }>('/api/finance').catch(() => null),
+        apiFetch<{
+          currentWeek: {
+            adherenceRate: number | null;
+            tasksDone: number;
+            tasksScheduledTotal: number;
+            mainBottleneck: string;
+          };
+        }>('/api/reviews/weekly').catch(() => null),
+      ]);
+      setLiveData({
+        ...dash,
+        habits: habitsRes?.habits,
+        todayGregorian: habitsRes?.todayGregorian,
+        financeSummary: finRes?.summary,
+        weeklySummary: weeklyRes?.currentWeek,
+      });
+    } catch {
+      // Quietly omit context if offline or unauthenticated
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveContext();
+  }, [loadLiveContext, refreshKey]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
+
+  const sendMessage = useCallback(
+    async (textToSend: string) => {
+      const trimmed = textToSend.trim();
+      if (!trimmed || loading) return;
+
+      setTrayOpen(false);
+      const userMsg: ChatMessage = {
+        id: String(Date.now()),
+        role: 'user',
+        text: trimmed,
+      };
+      const nextHistory = [...messages, userMsg];
+      setMessages(nextHistory);
+      setInput('');
+      setLoading(true);
+
+      try {
+        const res = await apiFetch<{
+          reply: string;
+          widgets?: AssistantWidgetType[];
+          proposedAction: ChatMessage['proposedAction'];
+        }>('/api/assistant/chat', {
+          method: 'POST',
+          body: JSON.stringify({
+            message: trimmed,
+            history: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+            activePage: 'assistant',
+          }),
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-ai`,
+            role: 'assistant',
+            text: res.reply,
+            widgets: Array.isArray(res.widgets) ? res.widgets : [],
+            proposedAction: res.proposedAction,
+          },
+        ]);
+      } catch (err: unknown) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-err`,
+            role: 'assistant',
+            text: (err as Error).message || 'خطا در ارتباط با ایجنت هوشمند.',
+          },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loading, messages]
+  );
+
+  useEffect(() => {
+    if (pendingPrompt && consumedPromptRef.current !== pendingPrompt && !loading) {
+      consumedPromptRef.current = pendingPrompt;
+      const prompt = pendingPrompt;
+      onClearPendingPrompt?.();
+      sendMessage(prompt);
+    }
+  }, [pendingPrompt, loading, onClearPendingPrompt, sendMessage]);
+
+  const confirmAction = async (
+    msgId: string,
+    action: NonNullable<ChatMessage['proposedAction']>
+  ) => {
+    setApplyingId(msgId);
+    try {
+      await executeProposedAction(action);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId && m.proposedAction
+            ? { ...m, proposedAction: { ...m.proposedAction, applied: true } }
+            : m
+        )
+      );
+      onDataMutated();
+      loadLiveContext();
+    } finally {
+      setApplyingId(null);
+    }
+  };
+
+  const dismissAction = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.proposedAction
+          ? { ...m, proposedAction: { ...m.proposedAction, dismissed: true } }
+          : m
+      )
+    );
+  };
+
+  const toggleTaskInline = async (task: TaskItem) => {
+    const nextStatus = task.status === 'done' ? 'scheduled' : 'done';
+    await apiFetch(`/api/tasks/${task.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    onDataMutated();
+    loadLiveContext();
+  };
+
+  const toggleHabitInline = async (habitId: number) => {
+    if (!liveData?.todayGregorian) return;
+    await apiFetch(`/api/habits/${habitId}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ dateGregorian: liveData.todayGregorian }),
+    });
+    onDataMutated();
+    loadLiveContext();
+  };
+
+  const renderWidget = (widget: AssistantWidgetType) => {
+    if (!liveData) return null;
+
+    if (widget === 'today_tasks') {
+      const list = [...liveData.overdueTasks.slice(0, 2), ...liveData.todayTasks.slice(0, 3)];
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#F6F8FA] p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116]">کارهای امروز و عقب‌افتاده</span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>همه وظایف</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {list.length === 0 ? (
+            <p className="text-[11px] text-[#5B6475]">کاری برای امروز ثبت نشده است.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {list.map((t) => {
+                const isDone = t.status === 'done';
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => toggleTaskInline(t)}
+                    className="w-full min-h-[36px] rounded-[12px] bg-white px-2.5 py-1.5 flex items-center gap-2 text-right active:scale-[0.99] transition-transform"
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                        isDone ? 'bg-[#0E1116] text-white' : 'bg-[#EDF1F5] text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3 h-3" aria-hidden="true" />
+                    </span>
+                    <span
+                      className={`flex-1 min-w-0 truncate text-xs font-semibold ${
+                        isDone ? 'line-through text-[#8C96A6]' : 'text-[#0E1116]'
+                      }`}
+                    >
+                      {t.title}
+                    </span>
+                    {t.scheduledTime && (
+                      <span className="text-[10px] font-mono-nums text-[#0891B2] shrink-0">
+                        {toPersianDigits(t.scheduledTime)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (widget === 'habits_today' && liveData.habits) {
+      const active = liveData.habits.filter((h) => !h.isPaused).slice(0, 4);
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#F6F8FA] p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116]">تیک عادت‌های امروز</span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('habits')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>بخش عادت‌ها</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {active.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => toggleHabitInline(h.id)}
+                className={`min-h-[38px] rounded-[12px] px-2.5 py-1.5 flex items-center gap-1.5 text-right text-[11px] font-bold transition-colors ${
+                  h.completedToday
+                    ? 'bg-[#0E1116] text-white'
+                    : 'bg-white text-[#0E1116]'
+                }`}
+              >
+                <Check
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    h.completedToday ? 'text-[#22D3EE]' : 'text-[#8C96A6]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{h.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (widget === 'finance_summary' && liveData.financeSummary) {
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#F6F8FA] p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116]">خلاصه مالی این ماه</span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('finance')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>جزئیات مالی</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-[12px] bg-white p-2.5">
+              <p className="text-[10px] text-[#5B6475]">هزینه کل</p>
+              <p className="text-xs font-extrabold text-[#0E1116] mt-0.5 tabular-nums">
+                {formatToman(liveData.financeSummary.totalExpense)}
+              </p>
+            </div>
+            <div className="rounded-[12px] bg-white p-2.5">
+              <p className="text-[10px] text-[#5B6475]">مانده</p>
+              <p className="text-xs font-extrabold text-[#0891B2] mt-0.5 tabular-nums">
+                {formatToman(liveData.financeSummary.balance)}
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (widget === 'schedule_today') {
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#F6F8FA] p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116]">
+              برنامه {liveData.todayWeekday}
+            </span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('daily')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>برنامه هفتگی</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {liveData.todaySchedules.length === 0 ? (
+            <p className="text-[11px] text-[#5B6475]">کلاس یا برنامه ثابتی برای امروز نیست.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {liveData.todaySchedules.slice(0, 3).map((s) => (
+                <div
+                  key={s.id}
+                  className="rounded-[12px] bg-white px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-bold text-[#0E1116] truncate">{s.title}</span>
+                  <span className="font-mono-nums text-[11px] text-[#0891B2] shrink-0">
+                    {toPersianDigits(s.startTime)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (widget === 'physics_status' && liveData.physicsCourse) {
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#ECFEFF] p-3 space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116] flex items-center gap-1">
+              <GraduationCap className="w-3.5 h-3.5 text-[#0891B2]" aria-hidden="true" />
+              <span>{liveData.physicsCourse.name}</span>
+            </span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('university')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>بخش دانشگاه</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-[#0E1116]/80 leading-5">
+            {liveData.physicsCourse.previousGrade != null
+              ? `سابقه قبلی: نمره ${toPersianDigits(liveData.physicsCourse.previousGrade)} — مرور هفتگی ضروری است.`
+              : liveData.physicsCourse.notes || 'درس اولویت‌دار ترم جاری.'}
+          </p>
+        </div>
+      );
+    }
+
+    if (widget === 'weekly_summary' && liveData.weeklySummary) {
+      return (
+        <div
+          key={widget}
+          className="mt-2.5 rounded-[18px] bg-[#F6F8FA] p-3 space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-extrabold text-[#0E1116]">جمع‌بندی هفته</span>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('weekly')}
+                className="font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+              >
+                <span>گزارش کامل</span>
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-[#0E1116] font-semibold">
+            {toPersianDigits(liveData.weeklySummary.tasksDone)} از{' '}
+            {toPersianDigits(liveData.weeklySummary.tasksScheduledTotal)} کار انجام شده
+            {liveData.weeklySummary.adherenceRate !== null
+              ? ` · پایبندی ${toPersianDigits(liveData.weeklySummary.adherenceRate)}٪`
+              : ''}
+          </p>
+          <p className="text-[11px] text-[#5B6475] leading-5">
+            {liveData.weeklySummary.mainBottleneck}
+          </p>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col">
+      {/* Scrollable AI Conversation Stream */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-2 pb-3 space-y-3.5">
+        {/* Compact Calm Live Context Strip */}
+        {liveData && (
+          <div className="card-surface rounded-[22px] p-3.5 flex items-center gap-3">
+            <div className="w-10 h-10 icon-well-dark flex items-center justify-center shrink-0">
+              <Compass className="w-5 h-5 text-[#22D3EE]" strokeWidth={2.1} aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-[#0E1116] truncate">
+                  {liveData.todayJalaliFull || 'امروز'}
+                </span>
+                <span className="text-[11px] text-[#5B6475] shrink-0">
+                  {toPersianDigits(liveData.todayRemainingCount ?? 0)} کار ·{' '}
+                  {toPersianDigits(liveData.overdueTasks?.length ?? 0)} عقب‌افتاده
+                </span>
+              </div>
+              <p className="text-[11px] text-[#5B6475] truncate mt-0.5">
+                {liveData.directMessage || 'همه بخش‌ها متصل هستند؛ فرمان بده تا اجرا کنم.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Messages */}
+        <div className="flex flex-col gap-3">
+          {messages.map((m) => {
+            const ActionIcon = m.proposedAction
+              ? ACTION_ICONS[m.proposedAction.type] || CheckSquare
+              : null;
+            const actionLabel = m.proposedAction
+              ? ACTION_LABEL[m.proposedAction.type] || 'اقدام پیشنهادی'
+              : '';
+            const targetPage = m.proposedAction
+              ? ACTION_TARGET_PAGE[m.proposedAction.type]
+              : null;
+
+            return (
+              <div
+                key={m.id}
+                className={`max-w-[92%] rounded-[22px] px-4 py-3 text-sm leading-6 ${
+                  m.role === 'user'
+                    ? 'self-start bg-[#0E1116] text-white rounded-br-[6px] shadow-md'
+                    : 'self-end card-surface text-[#0E1116] rounded-bl-[6px]'
+                }`}
+              >
+                {m.role === 'assistant' && (
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <span className="w-6 h-6 rounded-[8px] icon-well-cyan flex items-center justify-center shrink-0">
+                      <Bot className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+                    </span>
+                    <span className="text-[11px] font-bold text-[#5B6475]">
+                      ایجنت هوشمند
+                    </span>
+                  </div>
+                )}
+
+                <p className="whitespace-pre-line break-words">{m.text}</p>
+
+                {/* Live Interactive Domain Widgets */}
+                {m.role === 'assistant' &&
+                  m.widgets &&
+                  m.widgets.length > 0 &&
+                  m.widgets.map((w) => renderWidget(w))}
+
+                {/* Proposed Action Execution Card */}
+                {m.proposedAction && !m.proposedAction.dismissed && (
+                  <div className="mt-3 bg-[#F6F8FA] rounded-[18px] p-3 space-y-2.5">
+                    <div className="flex items-center gap-2.5">
+                      {ActionIcon && (
+                        <span className="w-8 h-8 rounded-[10px] icon-well-cyan flex items-center justify-center shrink-0">
+                          <ActionIcon className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] font-bold text-[#0891B2]">
+                          {actionLabel}
+                        </p>
+                        <p className="text-xs font-bold text-[#0E1116] leading-5">
+                          {m.proposedAction.summary}
+                        </p>
+                      </div>
+                    </div>
+
+                    {m.proposedAction.applied ? (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#059669] flex items-center gap-1">
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>ذخیره و اعمال شد.</span>
+                        </span>
+                        {targetPage && onNavigate && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(targetPage)}
+                            className="text-[11px] font-bold text-[#0891B2] inline-flex items-center gap-0.5"
+                          >
+                            <span>مشاهده</span>
+                            <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={applyingId === m.id}
+                          onClick={() => confirmAction(m.id, m.proposedAction!)}
+                          className="flex-1 min-h-[40px] px-3 rounded-[14px] btn-dark text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                        >
+                          <Check className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />
+                          <span>
+                            {applyingId === m.id ? 'در حال اجرا...' : 'تأیید و اجرا'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dismissAction(m.id)}
+                          aria-label="رد کردن اقدام پیشنهادی"
+                          className="min-h-[40px] px-3 rounded-[14px] bg-white text-[#5B6475] text-xs font-semibold flex items-center justify-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>لغو</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {loading && (
+            <div className="self-end card-surface rounded-[22px] rounded-bl-[6px] px-4 py-3 flex items-center gap-2 text-xs text-[#5B6475]">
+              <span className="w-2 h-2 rounded-full bg-[#0E1116] animate-bounce" />
+              <span className="w-2 h-2 rounded-full bg-[#0891B2] animate-bounce [animation-delay:120ms]" />
+              <span className="w-2 h-2 rounded-full bg-[#06B6D4] animate-bounce [animation-delay:240ms]" />
+              <span className="mr-1">در حال بررسی اطلاعات...</span>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+      </div>
+
+      {/* Bottom-Pinned Composer (Owns entire bottom dock on chat mode) */}
+      <div className="flex-none px-3.5 pt-1 pb-2.5 pb-safe space-y-2 bg-gradient-to-t from-[#F6F8FA] via-[#F6F8FA]/95 to-transparent">
+        {trayOpen && (
+          <div className="card-surface rounded-[22px] p-2.5 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                onOpenQuickTask?.();
+              }}
+              className="min-h-[42px] px-3 rounded-[14px] bg-[#F6F8FA] text-xs font-bold text-[#0E1116] flex items-center gap-2"
+            >
+              <CheckSquare className="w-4 h-4 text-[#0891B2]" aria-hidden="true" />
+              <span>کار سریع</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setInput('امروز ... هزار تومن بابت ... خرج کردم');
+              }}
+              className="min-h-[42px] px-3 rounded-[14px] bg-[#F6F8FA] text-xs font-bold text-[#0E1116] flex items-center gap-2"
+            >
+              <Wallet className="w-4 h-4 text-[#0891B2]" aria-hidden="true" />
+              <span>ثبت هزینه</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setInput('امروز عادت ... رو انجام دادم، تیک بزن');
+              }}
+              className="min-h-[42px] px-3 rounded-[14px] bg-[#F6F8FA] text-xs font-bold text-[#0E1116] flex items-center gap-2"
+            >
+              <Repeat className="w-4 h-4 text-[#0891B2]" aria-hidden="true" />
+              <span>تیک عادت</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTrayOpen(false);
+                setInput('دیشب ساعت ... خوابیدم و ساعت ... بیدار شدم');
+              }}
+              className="min-h-[42px] px-3 rounded-[14px] bg-[#F6F8FA] text-xs font-bold text-[#0E1116] flex items-center gap-2"
+            >
+              <Moon className="w-4 h-4 text-[#0891B2]" aria-hidden="true" />
+              <span>ثبت خواب</span>
+            </button>
+          </div>
+        )}
+
+        {/* Quick Prompt Chips */}
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 pl-4 no-scrollbar [mask-image:linear-gradient(to_right,transparent_0%,black_10%)]">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => sendMessage(q)}
+              className="min-h-[34px] px-3 rounded-[14px] bg-white border border-[#E5EBF1] text-[11px] font-bold text-[#0E1116] whitespace-nowrap shrink-0 active:scale-[0.97] transition-transform"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        {/* Sticky Bottom Chat Input */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendMessage(input);
+          }}
+          className="floating-dock p-1.5 flex items-end gap-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => setTrayOpen(!trayOpen)}
+            aria-label="ابزارهای سریع ایجنت"
+            aria-expanded={trayOpen}
+            className={`w-10 h-10 flex items-center justify-center shrink-0 transition-transform ${
+              trayOpen ? 'icon-well-dark rotate-45' : 'icon-well-soft text-[#5B6475]'
+            }`}
+          >
+            <Plus className="w-4 h-4" strokeWidth={2.3} />
+          </button>
+
+          <textarea
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage(input);
+              }
+            }}
+            placeholder="به ایجنت بگو چیکار کنه یا بپرس..."
+            className="flex-1 bg-transparent min-h-[40px] max-h-[100px] py-2 px-2 text-sm text-[#0E1116] placeholder:text-[#8C96A6] resize-none focus:outline-none leading-5"
+          />
+
+          <button
+            type="submit"
+            disabled={loading || !input.trim()}
+            aria-label="ارسال پیام به دستیار"
+            className="w-10 h-10 icon-well-dark flex items-center justify-center shrink-0 disabled:opacity-35 active:scale-95 transition-transform"
+          >
+            <ArrowUp className="w-4 h-4" strokeWidth={2.5} />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "تخم سگ زندگیتو درست کنه",
+  "description": "اپلیکیشن موبایل مدیریت زندگی شخصی، دانشگاه، کار، پروژه‌ها، عادت‌ها، اهداف و مالی با تقویم شمسی و دستیار هوشمند.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
