@@ -25,6 +25,15 @@ const TX_TYPE_LABELS: Record<string, string> = {
   investment: 'سرمایه‌گذاری',
 };
 
+const transactionCategories: Record<string, string[]> = {
+  expense: EXPENSE_CATEGORIES,
+  income: ['حقوق', 'پروژه', 'فروش', 'سایر'],
+  receivable: ['مطالبات مشتری', 'قرض داده‌شده', 'سایر'],
+  debt: ['قرض', 'اقساط', 'سایر'],
+  saving: ['صندوق اضطراری', 'هدف مالی', 'سایر'],
+  investment: ['سرمایه‌گذاری', 'سایر'],
+};
+
 interface FinanceResponse {
   monthJalali: string;
   hasData: boolean;
@@ -56,8 +65,9 @@ interface FinanceResponse {
   workspaceReceivables?: Array<{ pageId: number; title: string; paid: number; remaining: number }>;
 }
 
-export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: number) => void }> = ({
+export const FinancePage: React.FC<{ refreshKey: number; baselineMonth?: string; onOpenWorkspace: (id: number) => void }> = ({
   refreshKey,
+  baselineMonth,
   onOpenWorkspace,
 }) => {
   const [data, setData] = useState<FinanceResponse | null>(null);
@@ -69,6 +79,8 @@ export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: n
   const [amountToman, setAmountToman] = useState('');
   const [category, setCategory] = useState('خوراک');
   const [description, setDescription] = useState('');
+  const categories = [...new Set([...(transactionCategories[txType] ?? EXPENSE_CATEGORIES),
+    ...(data?.transactions.filter((item) => item.txType === txType).map(({ category }) => category) ?? [])])];
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -171,19 +183,19 @@ export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: n
         <div className="card-dark rounded-[22px] p-4">
           <p className="text-[11px] text-white/70">مانده حساب</p>
           <p className="text-sm font-extrabold text-[#22D3EE] mt-1 tabular-nums">
-            {formatToman(data.summary.balance)}
+            {formatToman(data.summary.balance ?? (data.monthJalali === baselineMonth ? 0 : null))}
           </p>
         </div>
         <div className="card-surface rounded-[22px] p-4">
           <p className="text-[11px] text-[#5B6475]">هزینه کل</p>
           <p className="text-sm font-extrabold text-[#0E1116] mt-1 tabular-nums">
-            {formatToman(data.summary.totalExpense)}
+            {formatToman(data.summary.totalExpense ?? (data.monthJalali === baselineMonth ? 0 : null))}
           </p>
         </div>
         <div className="card-surface rounded-[22px] p-3.5">
           <p className="text-[11px] text-[#5B6475]">درآمد کل</p>
           <p className="text-sm font-extrabold text-[#0891B2] mt-1 tabular-nums">
-            {formatToman(data.summary.totalIncome)}
+            {formatToman(data.summary.totalIncome ?? (data.monthJalali === baselineMonth ? 0 : null))}
           </p>
         </div>
         <div className="card-surface rounded-[22px] p-3.5">
@@ -233,7 +245,11 @@ export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: n
           <div className="grid grid-cols-2 gap-2">
             <select
               value={txType}
-              onChange={(e) => setTxType(e.target.value)}
+              onChange={(e) => {
+                const nextType = e.target.value;
+                setTxType(nextType);
+                setCategory(transactionCategories[nextType]?.[0] ?? 'سایر');
+              }}
               className="input-surface w-full min-h-[40px] rounded-xl px-3 text-xs"
             >
               {Object.entries(TX_TYPE_LABELS).map(([k, l]) => (
@@ -247,7 +263,7 @@ export const FinancePage: React.FC<{ refreshKey: number; onOpenWorkspace: (id: n
               onChange={(e) => setCategory(e.target.value)}
               className="input-surface w-full min-h-[40px] rounded-xl px-3 text-xs"
             >
-              {EXPENSE_CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>

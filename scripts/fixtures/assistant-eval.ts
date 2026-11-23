@@ -57,7 +57,7 @@ export const cases: Scenario[] = [
   { id: 'fixed-habit', userId: 1, message: 'برای مسواک هر شب ساعت ۱۱ یادآوری بذار',
     fixtureOutput: propose('create_habit', fixedHabit),
     check: ({ proposedAction }) => proposedAction?.type === 'create_habit' && proposedAction.payload.reminderTime === '23:00' },
-  { id: 'remember-preference', userId: 1, message: 'یادت باشه مطالعهٔ صبحگاهی رو ترجیح می‌دم.',
+  { id: 'remember-preference', userId: 1, message: 'یادت باشه مطالعهٔ صبحگاهی رو ترجیح می‌دم.', local: true,
     fixtureOutput: propose('remember_fact', { memoryTopic: 'مطالعه', memoryContent: 'مطالعهٔ صبحگاهی را ترجیح می‌دهم' }),
     check: ({ proposedAction }) => proposedAction?.type === 'remember_fact' && /صبح/u.test(String(proposedAction.payload.content)) },
   { id: 'valid-reschedule', userId: 1, message: 'ارائه دانشگاه را به ۲۰۲۶-۰۳-۱۲ ساعت ۱۴ منتقل کن',

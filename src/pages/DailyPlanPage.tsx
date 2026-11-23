@@ -20,6 +20,7 @@ import {
 } from '../utils/jalali';
 import { ScheduleBlock, TaskItem } from '../types/life';
 import { ErrorBanner, PageLoader } from '../components/SectionState';
+import type { WeeklyDraft } from '../types/personalization';
 
 const CATEGORY_ICON: Record<
   string,
@@ -44,6 +45,10 @@ export const DailyPlanPage: React.FC<{
   onOpenChatWithPrompt?: (prompt: string) => void;
 }> = ({ refreshKey, onRefresh, onOpenChatWithPrompt }) => {
   const [schedules, setSchedules] = useState<ScheduleBlock[]>([]);
+  const [draft, setDraft] = useState<(WeeklyDraft & { turnId: number | null }) | null>(null);
+  const [draftError, setDraftError] = useState('');
+  const [editingDraft, setEditingDraft] = useState<number | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [selectedDay, setSelectedDay] = useState<number>(() =>
     getPersianDayOfWeek(getTehranTodayGregorian())
@@ -66,10 +71,12 @@ export const DailyPlanPage: React.FC<{
     setLoading(true);
     setError(null);
     try {
-      const [schedRes, taskRes] = await Promise.all([
+      const [schedRes, taskRes, draftRes] = await Promise.all([
         apiFetch<ScheduleBlock[]>('/api/schedule'),
         apiFetch<TaskItem[]>('/api/tasks'),
+        apiFetch<(WeeklyDraft & { turnId: number | null }) | null>('/api/schedule/draft'),
       ]);
+      setDraft(draftRes);
       setSchedules(Array.isArray(schedRes) ? schedRes : []);
       setTasks(Array.isArray(taskRes) ? taskRes : []);
     } catch (err: unknown) {
@@ -171,9 +178,54 @@ export const DailyPlanPage: React.FC<{
   );
   const maxDayCount = Math.max(1, ...countsByDay);
   const firstUpcoming = daySchedules[0];
+  const draftBlocks = draft?.blocks.map((block, index) => ({ ...block, index })).filter((block) =>
+    (block.dayOfWeek === null || block.dayOfWeek === selectedDay) && (block.tentative || block.dayOfWeek === null || !block.startTime)) ?? [];
 
   return (
     <div className="space-y-4">
+      {draft && (draftBlocks.length > 0 || draft.habits.length > 0 || draft.goals.length > 0) && (
+        <details className="card-surface rounded-[22px] p-4 text-sm" open={draftBlocks.length > 0}>
+          <summary className="cursor-pointer font-bold">پیش‌نویس و پیشنهادهای هفتگی</summary>
+          <ul className="mt-3 space-y-2">
+            {draftBlocks.map((block) => (
+              <li className="space-y-1 break-words" key={block.index}>
+                {block.title} · {block.tentative ? 'نیازمند تأیید' : 'شناور'}
+                {block.startTime && ` · ${toPersianDigits(block.startTime)}${block.endTime ? ` تا ${toPersianDigits(block.endTime)}` : ' به بعد'}`}
+                {draft.turnId && editingDraft !== block.index && <button type="button" className="block min-h-11 font-bold text-[#0E6575]"
+                  onClick={() => { setDraftError(''); setEditingDraft(block.index); }}>تعیین زمان و ثبت</button>}
+                {editingDraft === block.index && <form className="grid grid-cols-2 gap-2" onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (savingDraft) return;
+                  const values = new FormData(event.currentTarget);
+                  setSavingDraft(true);
+                  setDraftError('');
+                  try {
+                    await apiFetch(`/api/schedule/draft/${draft.turnId}/blocks/${block.index}/confirm`, {
+                      method: 'POST', body: JSON.stringify({ dayOfWeek: Number(values.get('day')),
+                        startTime: values.get('start'), endTime: values.get('end') }),
+                    });
+                    setEditingDraft(null);
+                    if (onRefresh) onRefresh(); else void load();
+                  } catch (error) {
+                    setDraftError(error instanceof Error ? error.message : 'ثبت بلوک انجام نشد.');
+                  } finally { setSavingDraft(false); }
+                }}>
+                  <label className="col-span-2">روز <select name="day" defaultValue={block.dayOfWeek ?? selectedDay} className="input-surface min-h-11 w-full rounded-lg px-2">
+                    {PERSIAN_WEEKDAYS.map((name, day) => <option key={name} value={day}>{name}</option>)}
+                  </select></label>
+                  <label>شروع <input required type="time" name="start" defaultValue={block.startTime ?? ''} className="input-surface min-h-11 w-full rounded-lg px-2" /></label>
+                  <label>پایان اختیاری <input type="time" name="end" defaultValue={block.endTime ?? ''} className="input-surface min-h-11 w-full rounded-lg px-2" /></label>
+                  {draftError && <p role="alert" className="col-span-2 text-red-700">{draftError}</p>}
+                  <button type="submit" disabled={savingDraft} className="btn-dark min-h-11 rounded-lg">ثبت در برنامه</button>
+                  <button type="button" disabled={savingDraft} onClick={() => setEditingDraft(null)} className="min-h-11">لغو</button>
+                </form>}
+              </li>
+            ))}
+            {draft.habits.map((habit) => <li key={`habit:${habit}`} className="break-words">عادت پیشنهادی · {habit}</li>)}
+            {draft.goals.map((goal) => <li key={`goal:${goal}`} className="break-words">هدف هفتگی پیشنهادی · {goal}</li>)}
+          </ul>
+        </details>
+      )}
       {/* Editorial Top Header */}
       <div className="flex items-end justify-between gap-2">
         <div className="min-w-0">

@@ -21,11 +21,10 @@ import { apiFetch } from '../lib/api';
 import {
   ACTION_LABEL,
   ACTION_TARGET_PAGE,
-  executeProposedAction,
 } from '../lib/agentActions';
 import { formatToman, toPersianDigits } from '../utils/jalali';
 import { AppPageId, HabitItem, ScheduleBlock, TaskItem } from '../types/life';
-import { requiresAssistantDecision, type AssistantTurn } from '../types/assistant';
+import type { AssistantTurn } from '../types/assistant';
 import {
   AssistantActionType,
   AssistantWidgetType,
@@ -100,10 +99,10 @@ interface LiveContextData {
   };
 }
 
-const ACTION_ICONS: Record<
+const ACTION_ICONS: Partial<Record<
   AssistantActionType,
   React.ComponentType<{ className?: string }>
-> = {
+>> = {
   create_task: CheckSquare,
   complete_task: Check,
   reschedule_task: Clock,
@@ -276,19 +275,13 @@ export const AssistantPage: React.FC<{
     setApplyingId(message.id);
     setDecisionError(null);
     try {
-      if (requiresAssistantDecision(action.type)) {
-        if (!message.turnId) throw new Error('این پیشنهاد دیگر معتبر نیست.');
-        const turn = await apiFetch<AssistantTurn>(`/api/assistant/chat/${message.turnId}/decision`, {
-          method: 'POST', body: JSON.stringify({ decision }),
-        });
-        setMessages((prev) => prev.map((m) => m.id === message.id ? turnMessages(turn)[1] : m));
-        if (action.type === 'record_wake' && decision === 'applied') {
-          void apiFetch('/api/push/process-mine', { method: 'POST' }).catch(() => {});
-        }
-      } else {
-        if (decision === 'applied') await executeProposedAction(action);
-        setMessages((prev) => prev.map((m) => m.id === message.id
-          ? { ...m, proposedAction: { ...action, [decision]: true } } : m));
+      if (!message.turnId) throw new Error('این پیشنهاد دیگر معتبر نیست.');
+      const turn = await apiFetch<AssistantTurn>(`/api/assistant/chat/${message.turnId}/decision`, {
+        method: 'POST', body: JSON.stringify({ decision }),
+      });
+      setMessages((prev) => prev.map((m) => m.id === message.id ? turnMessages(turn)[1] : m));
+      if (action.type === 'record_wake' && decision === 'applied') {
+        void apiFetch('/api/push/process-mine', { method: 'POST' }).catch(() => {});
       }
       if (decision === 'applied') onDataMutated();
     } catch (error) {
@@ -655,7 +648,7 @@ export const AssistantPage: React.FC<{
                         <p className="text-[10px] font-bold text-[#0891B2]">
                           {actionLabel}
                         </p>
-                        <p className="text-xs font-bold text-[#0E1116] leading-5">
+                        <p className="whitespace-pre-line break-words text-xs font-bold text-[#0E1116] leading-5">
                           {m.proposedAction.summary}
                         </p>
                       </div>

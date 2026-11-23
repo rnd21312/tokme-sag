@@ -1,9 +1,9 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { db } from '../db/index.ts';
-import { assistantMemories, assistantTurns, habitReminderPlans, habits, taskHistory, taskReminders, tasks } from '../db/schema.ts';
+import { assistantMemories, assistantTurns, customPages, customRecords, habitReminderPlans, habits, taskHistory, taskReminders, tasks, users } from '../db/schema.ts';
 import type * as schema from '../db/schema.ts';
-import { requiresAssistantDecision, type AssistantTurn, type TaskScheduleState } from '../types/assistant.ts';
+import type { AssistantTurn, AssistantTurnContent, TaskScheduleState } from '../types/assistant.ts';
 import { getTehranTodayGregorian } from '../utils/jalali.ts';
 import { runSmartAssistant } from './assistant.ts';
 import { memoryInput } from './assistantMemory.ts';
@@ -11,6 +11,11 @@ import { isReminderTime, recordWake } from './habitReminders.ts';
 import type { ProposedAssistantAction } from '../utils/lifeLogic.ts';
 import { positiveToman, workspaceId } from '../utils/workspaceValidation.ts';
 import { applyReceivablePayment, createWorkspace, reviseWorkspace } from './workspaces.ts';
+import { applyPersonalEntry, cleanNames } from './personalActions.ts';
+import { readHomePreferences } from './personalization.ts';
+import { workspaceRows } from './workspaceAssistant.ts';
+import { workspaceDefinition } from '../utils/workspaceValidation.ts';
+import { applyWeeklyDraft, readWeeklyDraft } from './weeklyDraft.ts';
 
 type TurnRow = typeof assistantTurns.$inferSelect;
 type AssistantDatabase = Pick<PgDatabase<PgQueryResultHKT, typeof schema>, 'select' | 'insert' | 'transaction'>;
@@ -58,7 +63,7 @@ export async function addAssistantTurn(
   const action = response.proposedAction;
   const before = response.rescheduleBefore;
   const reschedule = action?.type === 'reschedule_task' && before ? { action, before } : null;
-  const personalAction = action && action.type !== 'reschedule_task' && requiresAssistantDecision(action.type) ? action : undefined;
+  const personalAction = action && action.type !== 'reschedule_task' ? action : undefined;
   const reply = action?.type === 'reschedule_task' && !reschedule
     ? 'برای جابه‌جایی، وظیفه و تاریخ جدید را مشخص کن.'
     : response.reply;
@@ -66,13 +71,77 @@ export async function addAssistantTurn(
     userId, message, content: { reply, widgets: response.widgets, reschedule, personalAction },
   }).returning();
 
-  return { ...toTurn(row), proposedAction: action?.type === 'reschedule_task' ? reschedule?.action ?? null : action };
+  return toTurn(row);
 }
 
-async function applyPersonalAction(tx: AssistantTransaction, userId: number, turnId: number, action: ProposedAssistantAction) {
+type AppliedDetail = Pick<AssistantTurnContent, 'workspacePageId' | 'homePreferences' | 'weeklyDraft' | 'suggestedHabits'>;
+const stalePlan = new Error('Stale assistant plan');
+
+async function applyPersonalAction(tx: AssistantTransaction, userId: number, requestKey: string, turnId: number,
+  action: ProposedAssistantAction): Promise<boolean | AppliedDetail> {
+  if (action.type === 'apply_plan') {
+    const actions = action.payload.actions as ProposedAssistantAction[] | undefined;
+    if (!Array.isArray(actions) || actions.length < 2 || actions.length > 24 ||
+      actions.some((item) => !item || item.type === 'apply_plan' || item.type === 'reschedule_task')) return false;
+    try {
+      return await tx.transaction(async (nested) => {
+        let changes: AppliedDetail = {};
+        for (const [index, item] of actions.entries()) {
+          const result = await applyPersonalAction(nested, userId, `${requestKey}:${index}`, turnId, item);
+          if (!result) throw stalePlan;
+          if (typeof result === 'object') changes = { ...changes, ...result };
+        }
+        return changes;
+      });
+    } catch (error) {
+      if (error === stalePlan) return false;
+      throw error;
+    }
+  }
+  if (action.type === 'customize_home') {
+    const next = readHomePreferences(action.payload);
+    if (!next) return false;
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+    const [previous] = await tx.select({ content: assistantTurns.content }).from(assistantTurns)
+      .where(and(eq(assistantTurns.userId, userId), eq(assistantTurns.decision, 'applied'),
+        isNotNull(sql`${assistantTurns.content}->'homePreferences'`))).orderBy(desc(assistantTurns.id)).limit(1);
+    const home = previous?.content.homePreferences;
+    return { homePreferences: {
+      title: next.title ?? home?.title, description: next.description ?? home?.description,
+      sections: [...new Set([...(home?.sections ?? []), ...next.sections])],
+      hiddenSections: [...new Set([...(home?.hiddenSections ?? []).filter((section) => !next.sections.includes(section)), ...(next.hiddenSections ?? [])])],
+      metrics: next.metrics ?? home?.metrics, financeBaselineMonth: next.financeBaselineMonth ?? home?.financeBaselineMonth,
+    } };
+  }
+  if (action.type === 'save_weekly_plan') {
+    const weeklyDraft = readWeeklyDraft(action.payload);
+    if (!weeklyDraft) return false;
+    await applyWeeklyDraft(tx, userId, weeklyDraft);
+    return { weeklyDraft };
+  }
+  if (action.type === 'save_suggested_habits') {
+    const suggestions = cleanNames(action.payload.suggestions, 14);
+    return suggestions.length ? { suggestedHabits: suggestions } : false;
+  }
   if (action.type === 'create_workspace') {
-    const page = await createWorkspace(tx, userId, action.payload.definition);
-    return page ? { workspacePageId: page.id } : false;
+    const definition = workspaceDefinition(action.payload.definition);
+    const rows = definition && workspaceRows(definition, action.payload.rows ?? []);
+    if (!definition || !rows) return false;
+    const page = await createWorkspace(tx, userId, definition);
+    if (!page) return false;
+    if (rows.length) await tx.insert(customRecords).values(rows.map((values) => ({ pageId: page.id, values })));
+    return { workspacePageId: page.id };
+  }
+  if (action.type === 'add_workspace_records') {
+    const pageId = workspaceId(action.payload.pageId);
+    if (!pageId) return false;
+    const [page] = await tx.select().from(customPages)
+      .where(and(eq(customPages.id, pageId), eq(customPages.userId, userId))).for('update');
+    if (!page || page.version !== action.payload.version) return false;
+    const rows = workspaceRows(page.definition, action.payload.rows);
+    if (!rows?.length) return false;
+    await tx.insert(customRecords).values(rows.map((values) => ({ pageId, values })));
+    return { workspacePageId: pageId };
   }
   if (action.type === 'revise_workspace') {
     const pageId = workspaceId(action.payload.pageId);
@@ -87,7 +156,7 @@ async function applyPersonalAction(tx: AssistantTransaction, userId: number, tur
     const { amount, expectedRemaining } = action.payload;
     if (!pageId || !recordId || !positiveToman(amount) || !positiveToman(expectedRemaining)) return false;
     const result = await applyReceivablePayment(tx, userId, pageId, recordId, {
-      amount, expectedRemaining, requestKey: `assistant:${turnId}`,
+      amount, expectedRemaining, requestKey,
     });
     return result.status === 'ok' ? { workspacePageId: pageId } : false;
   }
@@ -117,7 +186,7 @@ async function applyPersonalAction(tx: AssistantTransaction, userId: number, tur
     }
     return true;
   }
-  return false;
+  return applyPersonalEntry(tx, userId, action);
 }
 
 export async function decideAssistantAction(
@@ -134,7 +203,7 @@ export async function decideAssistantAction(
 
     let content = row.content;
     if (decision === 'applied' && row.content.personalAction) {
-      const result = await applyPersonalAction(tx, userId, row.id, row.content.personalAction);
+      const result = await applyPersonalAction(tx, userId, `assistant:${row.id}`, row.id, row.content.personalAction);
       if (!result) {
         return { status: 'stale' } as const;
       }

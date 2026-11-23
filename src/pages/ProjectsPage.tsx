@@ -6,6 +6,7 @@ import { PRIORITY_LABELS, ProjectItem } from '../types/life';
 import { ErrorBanner, PageLoader } from '../components/SectionState';
 
 const PROJECT_STATUS_LABELS: Record<string, string> = {
+  needs_review: 'نیازمند تأیید',
   idea: 'ایده',
   planning: 'برنامه‌ریزی',
   active: 'در حال اجرا',

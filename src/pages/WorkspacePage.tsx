@@ -115,6 +115,7 @@ export function WorkspacePage({ pageId, refreshKey, onOpenWorkspace, onBack, onO
       <header>
         <button type="button" onClick={onBack} className="min-h-11 text-sm text-[#0E6575]">فضاهای من</button>
         <h2 className="break-words text-lg font-extrabold">{data.page.title}</h2>
+        {data.page.description && <p className="mt-1 whitespace-pre-line break-words text-sm text-slate-600">{data.page.description}</p>}
         {title === null ? (
           <button type="button" className="min-h-11 text-sm" onClick={() => setTitle(data.page.title)}>ویرایش نام صفحه</button>
         ) : (
@@ -161,7 +162,7 @@ export function WorkspacePage({ pageId, refreshKey, onOpenWorkspace, onBack, onO
           <p className="text-sm">{overdueOnly ? 'طلب سررسیدگذشته‌ای نیست.' : 'هنوز موردی ثبت نشده است.'}</p>}
       </section>
       <section className="card-surface space-y-3 rounded-xl p-3">
-        <h3 className="text-sm font-bold">{data.page.kind === 'receivables' ? 'ثبت طلب' : 'مورد جدید'}</h3>
+        <h3 className="text-sm font-bold">{data.page.formTitle ?? (data.page.kind === 'receivables' ? 'ثبت طلب' : 'مورد جدید')}</h3>
         <WorkspaceRecordForm key={data.page.version} definition={data.page} busy={busy} onSave={addRecord} />
       </section>
     </div>

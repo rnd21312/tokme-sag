@@ -44,7 +44,7 @@ export function createDeepSeekAssistantModel(apiKey: string): AssistantModel {
         ],
         response_format: { type: 'json_object' },
         thinking: { type: 'disabled' },
-        max_tokens: 800,
+        max_tokens: 4200,
       }),
     });
     if (!response.ok) {

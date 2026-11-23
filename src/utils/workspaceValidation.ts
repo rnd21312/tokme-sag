@@ -1,6 +1,6 @@
 import type { FieldKind, WorkspaceDefinition, WorkspaceField, WorkspaceValues } from '../types/workspace.ts';
 
-const fieldKinds = new Set<FieldKind>(['text', 'money', 'date', 'select']);
+const fieldKinds = new Set<FieldKind>(['text', 'number', 'money', 'date', 'select']);
 const receivableFields: WorkspaceField[] = [
   { key: 'customer', label: 'نام مشتری', type: 'text', required: true },
   { key: 'amount', label: 'مبلغ طلب (تومان)', type: 'money', required: true },
@@ -22,6 +22,9 @@ export function workspaceDefinition(value: unknown): WorkspaceDefinition | null 
   if (!input || (input.kind !== 'records' && input.kind !== 'receivables')) return null;
   const title = workspaceTitle(input.title);
   if (!title || !Array.isArray(input.fields) || input.fields.length > 8) return null;
+  const copy = { description: typeof input.description === 'string' ? input.description.trim().slice(0, 240) || undefined : undefined,
+    formTitle: workspaceTitle(input.formTitle) ?? undefined, submitLabel: workspaceTitle(input.submitLabel) ?? undefined };
+  const presentation = Object.fromEntries(Object.entries(copy).filter(([, value]) => value !== undefined));
   const fields = new Map<string, WorkspaceField>();
   for (const raw of input.fields) {
     const field = object(raw);
@@ -49,9 +52,9 @@ export function workspaceDefinition(value: unknown): WorkspaceDefinition | null 
       fields.delete(core.key);
     }
     if (fields.size + receivableFields.length > 8) return null;
-    return { title, kind: input.kind, fields: [...base, ...fields.values()] };
+    return { title, kind: input.kind, fields: [...base, ...fields.values()], ...presentation };
   }
-  return fields.size ? { title, kind: input.kind, fields: [...fields.values()] } : null;
+  return fields.size ? { title, kind: input.kind, fields: [...fields.values()], ...presentation } : null;
 }
 
 export function validGregorianDate(value: unknown): value is string {
@@ -81,6 +84,9 @@ export function workspaceValues(definition: WorkspaceDefinition, value: unknown)
     }
     if (field.type === 'money') {
       if (!positiveToman(item)) return null;
+      entries.push([field.key, item]);
+    } else if (field.type === 'number') {
+      if (typeof item !== 'number' || !Number.isFinite(item) || Math.abs(item) > 1_000_000_000) return null;
       entries.push([field.key, item]);
     } else if (typeof item !== 'string' || !item.trim() || item.length > 250 ||
       (field.type === 'date' && !validGregorianDate(item)) ||

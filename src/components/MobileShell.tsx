@@ -40,6 +40,7 @@ import { JournalPage } from '../pages/JournalPage';
 import { WeeklyReviewPage } from '../pages/WeeklyReviewPage';
 import { AssistantPage } from '../pages/AssistantPage';
 import { PageLoader } from './SectionState';
+import { corePages, type Personalization } from '../types/personalization';
 
 const SettingsPage = lazy(() => import('../pages/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })));
 const WorkspacePage = lazy(() => import('../pages/WorkspacePage').then(({ WorkspacePage }) => ({ default: WorkspacePage })));
@@ -92,9 +93,17 @@ export const MobileShell: React.FC = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [quickTaskOpen, setQuickTaskOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [personalization, setPersonalization] = useState<Personalization | null>(null);
   const [pendingAgentPrompt, setPendingAgentPrompt] = useState<{ text: string; page: string } | null>(null);
 
   const triggerRefresh = () => setRefreshKey((k) => k + 1);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiFetch<Personalization>('/api/personalization', { signal: controller.signal })
+      .then(setPersonalization).catch(() => {});
+    return () => controller.abort();
+  }, [refreshKey, activePage, menuOpen]);
 
   useEffect(() => {
     const syncPage = () => {
@@ -170,7 +179,7 @@ export const MobileShell: React.FC = () => {
         </div>
 
         <h1 className="text-[14px] font-extrabold text-[#0E1116] truncate px-2 text-center">
-          {PAGE_TITLES[activePage]}
+          {(activePage === 'dashboard' && personalization?.home?.title) || PAGE_TITLES[activePage]}
         </h1>
 
         <div className="justify-self-end">
@@ -222,6 +231,7 @@ export const MobileShell: React.FC = () => {
                 onRefresh={triggerRefresh}
                 onOpenQuickTask={() => setQuickTaskOpen(true)}
                 onOpenChatWithPrompt={openChatWithPrompt}
+                personalization={personalization}
               />
             )}
             {activePage === 'daily' && (
@@ -240,7 +250,8 @@ export const MobileShell: React.FC = () => {
             {activePage === 'habits' && <HabitsPage refreshKey={refreshKey} />}
             {activePage === 'projects' && <ProjectsPage refreshKey={refreshKey} />}
             {activePage === 'career' && <CareerPage refreshKey={refreshKey} />}
-            {activePage === 'finance' && <FinancePage refreshKey={refreshKey} onOpenWorkspace={(id) => navigate('workspace', id)} />}
+            {activePage === 'finance' && <FinancePage refreshKey={refreshKey}
+              baselineMonth={personalization?.home?.financeBaselineMonth} onOpenWorkspace={(id) => navigate('workspace', id)} />}
             {activePage === 'workspace' && (
               <Suspense fallback={<PageLoader label="در حال بارگذاری فضا…" />}>
                 <WorkspacePage key={workspaceId ?? 'list'} pageId={workspaceId} refreshKey={refreshKey}
@@ -285,7 +296,7 @@ export const MobileShell: React.FC = () => {
                   بخش‌های زندگی من
                 </h2>
                 <p className="text-[11px] text-[#5B6475] mt-0.5">
-                  همه بخش‌ها به دستیار هوشمند متصل هستند
+                  بخش‌های تازه از گفتگو یا با ثبت داده اضافه می‌شوند.
                 </p>
               </div>
               <button
@@ -298,7 +309,7 @@ export const MobileShell: React.FC = () => {
               </button>
             </div>
             <div className="grid grid-cols-3 gap-2.5">
-              {MENU_ITEMS.map((item) => {
+              {MENU_ITEMS.filter(({ id }) => (personalization?.sections ?? corePages).includes(id)).map((item) => {
                 const Icon = item.icon;
                 const active = activePage === item.id;
                 return (
@@ -322,7 +333,7 @@ export const MobileShell: React.FC = () => {
                       <Icon className="w-[17px] h-[17px]" aria-hidden="true" />
                     </span>
                     <span className="text-[11px] leading-tight font-semibold">
-                      {item.label}
+                      {(item.id === 'dashboard' && personalization?.home?.title) || item.label}
                     </span>
                   </button>
                 );

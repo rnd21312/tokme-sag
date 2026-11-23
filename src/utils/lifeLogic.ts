@@ -413,6 +413,13 @@ export type AssistantActionType =
   | 'toggle_habit'
   | 'create_habit'
   | 'create_goal'
+  | 'create_project'
+  | 'create_job_application'
+  | 'set_budget'
+  | 'create_courses'
+  | 'update_profile'
+  | 'save_weekly_plan'
+  | 'save_suggested_habits'
   | 'log_transaction'
   | 'log_sleep'
   | 'create_journal'
@@ -420,6 +427,9 @@ export type AssistantActionType =
   | 'record_wake'
   | 'create_workspace'
   | 'revise_workspace'
+  | 'add_workspace_records'
+  | 'customize_home'
+  | 'apply_plan'
   | 'record_receivable_payment';
 
 export type AssistantWidgetType =

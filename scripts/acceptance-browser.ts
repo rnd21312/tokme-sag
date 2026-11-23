@@ -53,6 +53,8 @@ try {
   const profile = await (await readApi('/api/profile', 'student')).json();
   assert.equal(profile.profile.city, null);
   assert.equal(profile.profile.university, null);
+  const starterSections = await (await readApi('/api/personalization', 'student')).json();
+  assert.deepEqual(starterSections.sections, ['assistant', 'calendar', 'journal', 'settings']);
   await send(student, 'سلام!');
   await student.getByText(/دوست داری زندگیت چه شکلی باشه/u).waitFor();
   await send(student, 'برای مسواک هر شب ساعت ۱۱ یادآوری بذار');
@@ -66,6 +68,8 @@ try {
   await student.reload();
   await student.getByText(/یادآوری هر روز ساعت 23:00/u).waitFor();
   assert.equal(await student.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  const studentSections = await (await readApi('/api/personalization', 'student')).json();
+  assert.ok(studentSections.sections.includes('habits') && !studentSections.sections.includes('finance'));
   console.log('PASS student profile, nightly habit, Back, and persisted chat (320px)');
 
   const merchant = await newPage('merchant', 390);

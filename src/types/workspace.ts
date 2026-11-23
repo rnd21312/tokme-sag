@@ -1,4 +1,4 @@
-export type FieldKind = 'text' | 'money' | 'date' | 'select';
+export type FieldKind = 'text' | 'number' | 'money' | 'date' | 'select';
 
 export interface WorkspaceField {
   key: string;
@@ -12,6 +12,9 @@ export interface WorkspaceDefinition {
   title: string;
   kind: 'records' | 'receivables';
   fields: WorkspaceField[];
+  description?: string;
+  formTitle?: string;
+  submitLabel?: string;
 }
 
 export interface WorkspacePage extends WorkspaceDefinition {

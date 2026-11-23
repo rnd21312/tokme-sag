@@ -35,6 +35,13 @@ export function WorkspaceRecordForm({ definition, busy, onSave }: {
           return;
         }
         values[field.key] = value;
+      } else if (field.type === 'number') {
+        const value = Number(raw);
+        if (!raw || !Number.isFinite(value) || Math.abs(value) > 1_000_000_000) {
+          setError(`«${field.label}» باید عدد معتبر باشد.`);
+          return;
+        }
+        values[field.key] = value;
       } else values[field.key] = raw;
     }
     if (await onSave(values)) HTMLFormElement.prototype.reset.call(form);
@@ -51,14 +58,15 @@ export function WorkspaceRecordForm({ definition, busy, onSave }: {
               {field.choices?.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
             </select>
           ) : (
-            <input className={fieldClass} type={field.type === 'date' ? 'date' : 'text'} name={field.key}
+            <input className={fieldClass} type={field.type === 'date' || field.type === 'number' ? field.type : 'text'} name={field.key}
+              step={field.type === 'number' ? 'any' : undefined}
               dir={field.type === 'date' ? 'ltr' : undefined} inputMode={field.type === 'money' ? 'numeric' : undefined}
               maxLength={field.type === 'money' ? 20 : 250} required={field.required} />
           )}
         </label>
       ))}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <button type="submit" disabled={busy} className="btn-dark min-h-11 w-full rounded-xl text-sm disabled:opacity-50">ثبت مورد</button>
+      <button type="submit" disabled={busy} className="btn-dark min-h-11 w-full rounded-xl text-sm disabled:opacity-50">{definition.submitLabel ?? 'ثبت مورد'}</button>
     </form>
   );
 }

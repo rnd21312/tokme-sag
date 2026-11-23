@@ -10,6 +10,12 @@ import {
   TaskItem,
 } from '../types/life';
 import { ErrorBanner, PageLoader } from '../components/SectionState';
+import type { HomeMetric, Personalization } from '../types/personalization';
+
+const metricLabels: Record<HomeMetric, string> = {
+  tasks: 'وظایف باز', finance: 'تراکنش‌ها', goals: 'اهداف', projects: 'پروژه‌ها',
+  habits: 'عادت‌ها', daily: 'بلوک‌های هفتگی', workspace: 'صفحات شخصی',
+};
 
 interface DashboardData {
   todayGregorian: string;
@@ -42,7 +48,8 @@ export const DashboardPage: React.FC<{
   onRefresh: () => void;
   onOpenQuickTask?: () => void;
   onOpenChatWithPrompt?: (prompt: string) => void;
-}> = ({ refreshKey, onNavigate, onRefresh, onOpenQuickTask, onOpenChatWithPrompt }) => {
+  personalization: Personalization | null;
+}> = ({ refreshKey, onNavigate, onRefresh, onOpenQuickTask, onOpenChatWithPrompt, personalization }) => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -123,12 +130,12 @@ export const DashboardPage: React.FC<{
 
         <div className="space-y-1">
           <p className="text-sm font-extrabold text-white leading-6">
-            {data.directMessage}
+            {personalization?.home?.description ?? data.directMessage}
           </p>
-          <p className="text-xs text-white/70">
+          {(!personalization || 'tasks' in personalization.metrics) && <p className="text-xs text-white/70">
             انجام‌شده امروز: {toPersianDigits(data.todayDoneCount)} · باقی‌مانده:{' '}
             {toPersianDigits(data.todayRemainingCount)}
-          </p>
+          </p>}
         </div>
 
         <button
@@ -145,8 +152,19 @@ export const DashboardPage: React.FC<{
         </button>
       </section>
 
+      {personalization && Object.keys(personalization.metrics).length > 0 && (
+        <div className="grid grid-cols-2 gap-2" aria-label="آمار نمای کلی">
+          {(Object.entries(personalization.metrics) as [HomeMetric, number][]).map(([metric, count]) => (
+            <button type="button" key={metric} onClick={() => onNavigate(metric)}
+              className="card-surface min-h-14 rounded-xl p-3 text-start text-sm">
+              {metricLabels[metric]} <strong className="block">{toPersianDigits(count)}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 2. Physics 1 Priority Card */}
-      {data.physicsCourse && (
+      {data.physicsCourse && (!personalization || personalization.sections.includes('university')) && (
         <section className="card-surface rounded-[22px] p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#0E1116] min-w-0">
@@ -173,7 +191,7 @@ export const DashboardPage: React.FC<{
       )}
 
       {/* 3. Next Task */}
-      <section className="card-surface rounded-[22px] p-4 space-y-3">
+      {(!personalization || 'tasks' in personalization.metrics) && <section className="card-surface rounded-[22px] p-4 space-y-3">
         <div className="flex items-center justify-between text-xs text-[#5B6475]">
           <span className="font-bold">اولین وظیفه پیش رو</span>
           {data.minutesUntilNextTask !== null && (
@@ -225,10 +243,10 @@ export const DashboardPage: React.FC<{
             وظیفه برنامه‌ریزی‌شده‌ای برای امروز در صف نیست.
           </p>
         )}
-      </section>
+      </section>}
 
       {/* 4. Overdue Tasks */}
-      {data.overdueTasks.length > 0 && (
+      {data.overdueTasks.length > 0 && (!personalization || 'tasks' in personalization.metrics) && (
         <section className="card-surface rounded-[22px] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-extrabold text-[#0E1116]">
@@ -271,7 +289,7 @@ export const DashboardPage: React.FC<{
       )}
 
       {/* 5. Today's Schedule & Tasks */}
-      <section className="space-y-2.5">
+      {(!personalization || 'tasks' in personalization.metrics || 'daily' in personalization.metrics || 'goals' in personalization.metrics) && <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-[16px] font-extrabold text-[#0E1116]">
@@ -361,7 +379,7 @@ export const DashboardPage: React.FC<{
             })}
           </div>
         )}
-      </section>
+      </section>}
 
       {/* 6. Key Goals */}
       <div className="card-surface rounded-[22px] p-4 space-y-2.5">

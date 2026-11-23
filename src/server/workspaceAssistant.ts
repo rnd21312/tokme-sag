@@ -1,14 +1,14 @@
 import type { WorkspaceDefinition, WorkspacePage } from '../types/workspace.ts';
 import { formatToman } from '../utils/jalali.ts';
 import type { ProposedAssistantAction } from '../utils/lifeLogic.ts';
-import { positiveToman, safePageRevision, workspaceDefinition, workspaceId } from '../utils/workspaceValidation.ts';
+import { positiveToman, safePageRevision, workspaceDefinition, workspaceId, workspaceValues } from '../utils/workspaceValidation.ts';
 import { getWorkspace, listWorkspaces } from './workspaces.ts';
 
-export const workspaceActions = new Set(['create_workspace', 'revise_workspace', 'record_receivable_payment']);
+export const workspaceActions = new Set(['create_workspace', 'revise_workspace', 'add_workspace_records', 'record_receivable_payment']);
 
 export function workspaceIntent(message: string, activePage?: string) {
   return /^workspace-\d+$/.test(activePage ?? '') ||
-    /(?:صفحه|جدول|فیلد|فضای اختصاصی|دریافتی|طلب|بدهکار|تسویه|پرداخت.*مشتری|مشتری.*پرداخت)/u.test(message);
+    /(?:صفحه|جدول|فیلد|بانک اطلاعاتی|دیتابیس|دیتا بیس|فضای اختصاصی|دریافتی|طلب|بدهکار|تسویه|پرداخت.*مشتری|مشتری.*پرداخت)/u.test(message);
 }
 
 export async function readWorkspaceContext(userId: number, message: string, activePage?: string) {
@@ -47,15 +47,24 @@ export function workspaceProposal(parsed: Record<string, unknown>, context: Awai
   if (parsed.hasProposedAction !== true) return null;
   if (parsed.actionType === 'create_workspace') {
     const definition = workspaceDefinition(parsed.pageDefinition);
-    return definition && { type: 'create_workspace', summary: describePage(definition), payload: { definition } };
+    if (!definition) return null;
+    const rows = parsed.workspaceRows == null ? [] : workspaceRows(definition, parsed.workspaceRows);
+    return rows && { type: 'create_workspace', summary: describePage(definition) + rowSummary(rows.length), payload: { definition, rows } };
   }
   if (parsed.actionType === 'revise_workspace') {
     const page = context.pages.find(({ id }) => id === workspaceId(parsed.workspacePageId));
     const definition = workspaceDefinition(parsed.pageDefinition);
     if (!page || !definition || !safePageRevision(page, definition)) return null;
-    return { type: 'revise_workspace', summary: describePage(definition), payload: {
-      pageId: page.id, version: page.version, definition,
+    const next = { ...page, ...definition };
+    return { type: 'revise_workspace', summary: describePage(next), payload: {
+      pageId: page.id, version: page.version, definition: next,
     } };
+  }
+  if (parsed.actionType === 'add_workspace_records') {
+    const page = context.pages.find(({ id }) => id === workspaceId(parsed.workspacePageId));
+    const rows = page && workspaceRows(page, parsed.workspaceRows);
+    return page && rows?.length ? { type: 'add_workspace_records', summary: `«${page.title}»${rowSummary(rows.length)}`,
+      payload: { pageId: page.id, version: page.version, rows } } : null;
   }
   if (parsed.actionType === 'record_receivable_payment') {
     const recordId = workspaceId(parsed.workspaceRecordId);
@@ -68,4 +77,27 @@ export function workspaceProposal(parsed: Record<string, unknown>, context: Awai
     };
   }
   return null;
+}
+
+function rowSummary(count: number) {
+  return count ? ` · ${count} ردیف` : '';
+}
+
+export function workspaceRows(definition: WorkspaceDefinition, raw: unknown) {
+  if (!Array.isArray(raw) || raw.length > 12) return null;
+  const rows = [];
+  for (const row of raw) {
+    let values: unknown = row;
+    if (Array.isArray(row?.cells)) {
+      const cells: unknown[] = row.cells;
+      const isCell = (cell: unknown): cell is { key: string; numberValue?: unknown; textValue?: unknown } =>
+        !!cell && typeof cell === 'object' && 'key' in cell && typeof cell.key === 'string';
+      if (!cells.every(isCell) || new Set(cells.map((cell) => cell.key)).size !== cells.length) return null;
+      values = Object.fromEntries(cells.map((cell) => [cell.key, cell.numberValue ?? cell.textValue]));
+    }
+    const normalized = workspaceValues(definition, values);
+    if (!normalized) return null;
+    rows.push(normalized);
+  }
+  return rows;
 }

@@ -63,6 +63,8 @@ import { receivableTotals } from './workspaces.ts';
 import { getVapidConfig, processDueReminders, sendPushToUser } from './push.ts';
 import { toNodeHandler } from 'better-auth/node';
 import { passwordAuth, passwordAuthEnabled } from './passwordAuth.ts';
+import { getPersonalization } from './personalization.ts';
+import { confirmWeeklyBlock, getWeeklyDraft } from './weeklyDraft.ts';
 
 export function createApiApp() {
   const app = express();
@@ -106,6 +108,40 @@ export function createApiApp() {
   // Protected user-scoped routes
   app.use('/api', requireAuth);
   registerWorkspaceRoutes(app);
+
+  app.get('/api/personalization', async (req: AuthRequest, res) => {
+    try {
+      res.set('Cache-Control', 'no-store').json(await getPersonalization(req.dbUser!.id));
+    } catch (error) {
+      console.error('Personalization unavailable:', error);
+      res.status(500).json({ error: 'بخش‌های شخصی در دسترس نیستند.' });
+    }
+  });
+
+  app.get('/api/schedule/draft', async (req: AuthRequest, res) => {
+    try {
+      res.set('Cache-Control', 'no-store').json(await getWeeklyDraft(req.dbUser!.id));
+    } catch (error) {
+      console.error('Weekly draft unavailable:', error);
+      res.status(500).json({ error: 'پیش‌نویس برنامه در دسترس نیست.' });
+    }
+  });
+  app.post('/api/schedule/draft/:turnId/blocks/:index/confirm', async (req: AuthRequest, res) => {
+    const turnId = Number(req.params.turnId);
+    const index = Number(req.params.index);
+    if (!Number.isInteger(turnId) || turnId < 1 || turnId > 2_147_483_647 || !Number.isInteger(index) || index < 0 || index >= 60) {
+      return res.status(400).json({ error: 'بلوک برنامه معتبر نیست.' });
+    }
+    try {
+      if (!await confirmWeeklyBlock(req.dbUser!.id, turnId, index, req.body ?? {})) {
+        return res.status(409).json({ error: 'روز و ساعت معتبر لازم است یا بلوک قبلاً تغییر کرده است.' });
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Weekly block confirmation failed:', error);
+      res.status(500).json({ error: 'ثبت بلوک برنامه انجام نشد.' });
+    }
+  });
 
   app.post('/api/lifestyle/wake', async (req: AuthRequest, res) => {
     try {
@@ -2470,8 +2506,8 @@ export function createApiApp() {
         return res.status(409).json({ error: 'اپ به‌روز شده است. صفحه را دوباره باز کن.' });
       }
       const { message, activePage } = body;
-      if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
-        return res.status(400).json({ error: 'متن پیام باید بین ۱ تا ۴۰۰۰ نویسه باشد.' });
+      if (typeof message !== 'string' || !message.trim() || message.length > 12_000) {
+        return res.status(400).json({ error: 'متن پیام باید بین ۱ تا ۱۲٬۰۰۰ نویسه باشد.' });
       }
       const page = typeof activePage === 'string' && /^(?:[a-z-]{1,24}|workspace-\d{1,10})$/.test(activePage) ? activePage : undefined;
       res.json(await addAssistantTurn(req.dbUser!.id, message.trim(), page));

@@ -1,10 +1,5 @@
-import type { AssistantActionType, AssistantWidgetType, ProposedAssistantAction } from '../utils/lifeLogic.ts';
-
-export function requiresAssistantDecision(action: AssistantActionType) {
-  return action === 'reschedule_task' || action === 'create_habit' ||
-    action === 'remember_fact' || action === 'record_wake' || action === 'create_workspace' ||
-    action === 'revise_workspace' || action === 'record_receivable_payment';
-}
+import type { AssistantWidgetType, ProposedAssistantAction } from '../utils/lifeLogic.ts';
+import type { HomePreferences, WeeklyDraft } from './personalization.ts';
 
 export interface TaskScheduleState {
   id: number;
@@ -20,6 +15,9 @@ export interface AssistantTurnContent {
   reschedule: { action: ProposedAssistantAction; before: TaskScheduleState } | null;
   personalAction?: ProposedAssistantAction;
   workspacePageId?: number;
+  homePreferences?: HomePreferences;
+  weeklyDraft?: WeeklyDraft;
+  suggestedHabits?: string[];
 }
 
 export interface AssistantMemory {
