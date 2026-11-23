@@ -2,9 +2,10 @@ import React from 'react';
 import { Bot, Check, Github, LogIn, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PWAInstallButton } from './PWAInstallButton';
+import { PasswordLoginForm } from './PasswordLoginForm';
 
 export const AuthScreen: React.FC = () => {
-  const { signInWithGoogle, signInWithGithub, signingIn, authError } = useAuth();
+  const { signInWithGoogle, signInWithGithub, signingIn, passwordEnabled, authError } = useAuth();
 
   return (
     <main className="min-h-screen w-full overflow-x-hidden bg-[#F6F8FA] text-[#0E1116] flex flex-col justify-between px-5 py-6 pb-safe pt-safe">
@@ -63,6 +64,8 @@ export const AuthScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {passwordEnabled && <PasswordLoginForm />}
 
       <div className="space-y-2.5 pb-2 w-full max-w-md mx-auto">
         <button

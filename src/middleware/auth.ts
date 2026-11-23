@@ -2,9 +2,11 @@ import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
+import { passwordSession, passwordUserUid } from '../server/passwordAuth.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
+  passwordUserId?: string;
   dbUser?: {
     id: number;
     uid: string;
@@ -19,24 +21,32 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction
 ) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'دسترسی غیرمجاز: توکن احراز هویت ارسال نشده است.' });
-  }
-
-  const token = authHeader.split('Bearer ')[1];
+  let session: Awaited<ReturnType<typeof passwordSession>>;
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
-    const dbUser = await getOrCreateUser(
-      decodedToken.uid,
-      decodedToken.email || `${decodedToken.uid}@unknown.local`,
-      decodedToken.name || null
-    );
-    req.dbUser = dbUser;
-    next();
+    session = await passwordSession(req.headers);
   } catch (error) {
-    console.error('Error verifying Firebase ID token or loading user:', error);
-    return res.status(401).json({ error: 'توکن احراز هویت نامعتبر یا منقضی شده است.' });
+    console.error('Password session lookup failed:', error);
+    return res.status(503).json({ error: 'سرویس ورود موقتاً در دسترس نیست.' });
   }
+  let identity: { uid: string; email: string; name: string | null };
+  if (session) {
+    req.passwordUserId = session.user.id;
+    identity = { uid: passwordUserUid(session.user.id), email: session.user.email, name: session.user.name };
+  } else {
+    const match = req.headers.authorization?.match(/^Bearer (\S+)$/);
+    if (!match) return res.status(401).json({ error: 'ابتدا وارد حساب خود شوید.' });
+    try {
+      const token = await adminAuth.verifyIdToken(match[1]);
+      req.user = token;
+      identity = { uid: token.uid, email: token.email || `${token.uid}@unknown.local`, name: token.name || null };
+    } catch {
+      return res.status(401).json({ error: 'توکن احراز هویت نامعتبر یا منقضی شده است.' });
+    }
+  }
+  try {
+    req.dbUser = await getOrCreateUser(identity.uid, identity.email, identity.name);
+  } catch {
+    return res.status(503).json({ error: 'پایگاه دادهٔ حساب در دسترس نیست.' });
+  }
+  return next();
 };

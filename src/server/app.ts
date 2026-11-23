@@ -61,9 +61,19 @@ import { processDueHabitReminders, recordWake } from './habitReminders.ts';
 import { registerWorkspaceRoutes } from './workspaceRoutes.ts';
 import { receivableTotals } from './workspaces.ts';
 import { getVapidConfig, processDueReminders, sendPushToUser } from './push.ts';
+import { toNodeHandler } from 'better-auth/node';
+import { passwordAuth, passwordAuthEnabled } from './passwordAuth.ts';
 
 export function createApiApp() {
   const app = express();
+  app.get('/api/auth-options', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ password: passwordAuthEnabled() });
+  });
+  app.all('/api/auth/*', (req, res) => {
+    const auth = passwordAuth();
+    if (!auth) return res.status(503).json({ error: 'ورود مستقیم هنوز تنظیم نشده است.' });
+    return toNodeHandler(auth)(req, res);
+  });
   app.use(express.json({ limit: '1mb' }));
 
   // Health endpoint (public, zero DB probing)
@@ -308,7 +318,7 @@ export function createApiApp() {
           .status(400)
           .json({ error: 'برای حذف دائمی حساب، عبارت «حذف حساب» را دقیق وارد کنید.' });
       }
-      await deleteUserAccount(req.dbUser!.id);
+      await deleteUserAccount(req.dbUser!.id, req.passwordUserId);
       res.json({ ok: true });
     } catch (error) {
       console.error('Error deleting account:', error);

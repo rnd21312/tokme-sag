@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mock } from 'node:test';
+import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
@@ -41,6 +42,8 @@ export async function startAcceptanceServer() {
   const socket = new PGLiteSocketServer({ db: pg, host: '127.0.0.1', port: 0, maxConnections: 1 });
   const cacheDir = await mkdtemp(join(tmpdir(), 'tokme-acceptance-'));
   const previousKey = process.env.GEMINI_API_KEY;
+  const authEnv = ['BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DATABASE_URL'] as const;
+  const previousAuthEnv = authEnv.map((name) => process.env[name]);
   let vite: ViteDevServer | undefined;
   let http: Server | undefined;
   const originalFetch = globalThis.fetch;
@@ -50,6 +53,11 @@ export async function startAcceptanceServer() {
     globalThis.fetch = originalFetch;
     if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = previousKey;
+    authEnv.forEach((name, index) => {
+      const value = previousAuthEnv[index];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    });
     restoreAuth?.();
     if (http) {
       http.closeAllConnections();
@@ -71,7 +79,9 @@ export async function startAcceptanceServer() {
     const baseline = Object.fromEntries(Object.entries(schema).filter(([name]) => !migratedTables.has(name)));
     const bootstrap = await generateMigration(generateDrizzleJson({}), generateDrizzleJson(baseline));
     await pg.exec(bootstrap.join('\n'));
-    for (const migration of ['001_assistant_turns.sql', '002_memory_and_habit_reminders.sql', '003_custom_pages.sql']) {
+    for (const migration of [
+      '001_assistant_turns.sql', '002_memory_and_habit_reminders.sql', '003_custom_pages.sql', '004_password_auth.sql',
+    ]) {
       await pg.exec(await readFile(new URL(`../../drizzle/manual/${migration}`, import.meta.url), 'utf8'));
     }
     await socket.start();
@@ -116,6 +126,9 @@ export async function startAcceptanceServer() {
     http = app.listen(0, '127.0.0.1');
     await once(http, 'listening');
     const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+    process.env.BETTER_AUTH_URL = origin;
+    process.env.BETTER_AUTH_SECRET = randomBytes(32).toString('hex');
+    process.env.DATABASE_URL = connectionString;
     return { origin, close };
   } catch (err) {
     await close();

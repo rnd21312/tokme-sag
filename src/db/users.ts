@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { userProfiles, users } from './schema.ts';
 
@@ -31,9 +31,14 @@ export async function getOrCreateUser(
   }
 }
 
-export async function deleteUserAccount(userId: number) {
+export async function deleteUserAccount(userId: number, passwordUserId?: string) {
   try {
-    await db.delete(users).where(eq(users.id, userId));
+    await db.transaction(async (tx) => {
+      if (passwordUserId) {
+        await tx.execute(sql`delete from app_auth_user where id = ${passwordUserId}`);
+      }
+      await tx.delete(users).where(eq(users.id, userId));
+    });
   } catch (error) {
     console.error('Database error in deleteUserAccount:', error);
     throw new Error('خطا در حذف حساب کاربری.', { cause: error });

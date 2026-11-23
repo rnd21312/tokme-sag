@@ -1,10 +1,11 @@
 import { auth } from './firebase';
+import { hasPasswordSession } from './passwordAuth';
 
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
+  const token = !hasPasswordSession() && auth.currentUser ? await auth.currentUser.getIdToken() : null;
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
