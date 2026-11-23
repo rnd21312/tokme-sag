@@ -420,6 +420,7 @@ export type AssistantActionType =
   | 'create_courses'
   | 'update_profile'
   | 'save_weekly_plan'
+  | 'repair_weekly_plan'
   | 'save_suggested_habits'
   | 'log_transaction'
   | 'log_sleep'

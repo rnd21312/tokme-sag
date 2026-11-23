@@ -19,6 +19,7 @@ import { applyWeeklyDraft, readWeeklyDraft } from './weeklyDraft.ts';
 import { visibleChatTurn } from './chatHistory.ts';
 import { applyRecordChange } from './recordChanges.ts';
 import { changeFinanceSettings } from './financeOverview.ts';
+import { applyWeeklyRepair } from './weeklyRepair.ts';
 
 type TurnRow = typeof assistantTurns.$inferSelect;
 type AssistantDatabase = Pick<PgDatabase<PgQueryResultHKT, typeof schema>, 'select' | 'insert' | 'transaction'>;
@@ -83,6 +84,7 @@ const stalePlan = new Error('Stale assistant plan');
 async function applyPersonalAction(tx: AssistantTransaction, userId: number, requestKey: string, turnId: number,
   action: ProposedAssistantAction): Promise<boolean | AppliedDetail> {
   if (action.type === 'edit_record' || action.type === 'delete_record') return applyRecordChange(tx, userId, action);
+  if (action.type === 'repair_weekly_plan') return applyWeeklyRepair(tx, userId, action.payload);
   if (action.type === 'configure_finance') {
     const financeSettings = await changeFinanceSettings(tx, userId, action.payload);
     return Boolean(financeSettings);

@@ -41,6 +41,7 @@ import { isReminderTime } from './habitReminders.ts';
 import { cleanNames, preparePersonalEntry } from './personalActions.ts';
 import { readHomePreferences } from './personalization.ts';
 import { parsePastedWeeklyPlan, readWeeklyDraft, weeklyDraftSummary } from './weeklyDraft.ts';
+import { readActiveSchedule, weeklyRepairReply } from './weeklyRepair.ts';
 import { extractKnownSetup } from './setupAssistant.ts';
 import { prepareRecordChange } from './recordChanges.ts';
 import { recordKinds } from '../types/recordChanges.ts';
@@ -339,6 +340,7 @@ export async function runSmartAssistant(params: {
   prepareRecordChange?: typeof prepareRecordChange;
   readFinanceSettings?: typeof getFinanceSettings;
   listFinancePages?: typeof listWorkspaces;
+  readActiveSchedule?: typeof readActiveSchedule;
   now?: Date;
 } = {}): Promise<AssistantReply> {
   if (params.history.length === 0 && /^(سلام|درود)[!؟?.،\s]*$/u.test(params.message)) {
@@ -375,6 +377,8 @@ export async function runSmartAssistant(params: {
     reply: 'کل برنامه آماده است. موارد نیازمند تأیید جدا می‌مانند و بلوک‌های «به بعد» بدون ساعت پایان ثبت می‌شوند.',
     widgets: [], provider: 'local', proposedAction: { type: 'save_weekly_plan', summary: weeklyDraftSummary(weeklyDraft), payload: { ...weeklyDraft } },
   };
+  const repair = await weeklyRepairReply(params.userId, params.message, params.history, dependencies.readActiveSchedule);
+  if (repair) return repair;
   const explicitMemory = params.message.match(/^(?:یادت (?:باشه|باشد)(?: که)?|به خاطر (?:بسپار|داشته باش)(?: که)?)\s*[:،؛]?\s+(.+)$/u)?.[1];
   if (explicitMemory && !/(?:رمز|گذرواژه|کلید api|شماره کارت|کد ملی|کد تأیید)/iu.test(explicitMemory)) {
     const value = memoryInput('ترجیح یا اطلاعات شخصی', explicitMemory);

@@ -111,6 +111,29 @@ try {
   assert.equal(await student.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   console.log('PASS chat finance setup, balance, avoidable expenses, report range, and saving target (320px)');
 
+  const schedule = [
+    ['شیفت حضوری', '09:00', '18:00'],
+    ['کار روی پروژه مشتری', '13:00', '17:00'],
+    ['یادگیری برنامه‌نویسی', '18:00', '20:00'],
+    ['یادگیری برنامه‌نویسی', '18:00', '20:00'],
+  ];
+  for (const [title, startTime, endTime] of schedule) {
+    const response = await fetch(origin + '/api/schedule', {
+      method: 'POST', headers: { Authorization: 'Bearer fixture-student', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, dayOfWeek: 3, startTime, endTime }),
+    });
+    assert.equal(response.status, 201);
+  }
+  await student.goto(origin);
+  await send(student, 'اختلالات برنامه هفتگیمو درست کن');
+  await student.getByText(/۲ تغییر برای برنامهٔ فعلی/u).waitFor();
+  await student.getByText(/حذف ·.*کار روی پروژه مشتری/u).waitFor();
+  await student.getByRole('button', { name: 'تأیید و اجرا', exact: true }).click();
+  await student.getByText('ذخیره و اعمال شد.', { exact: true }).nth(4).waitFor();
+  const repaired = await (await readApi('/api/schedule', 'student')).json();
+  assert.deepEqual(repaired.map(({ title }: { title: string }) => title), ['شیفت حضوری', 'یادگیری برنامه‌نویسی']);
+  console.log('PASS weekly repair shows and applies two removals in one approval (320px)');
+
   const merchant = await newPage('merchant', 390);
   await signIn(merchant, 'github');
   assert.equal((await (await readApi('/api/habits', 'merchant')).json()).habits.length, 0);
