@@ -20,9 +20,9 @@ async function newPage(persona: 'student' | 'merchant', width: number) {
   return page;
 }
 
-async function signIn(page: Page) {
+async function signIn(page: Page, provider: 'google' | 'github' = 'google') {
   await page.goto(origin);
-  await page.getByRole('button', { name: 'ورود با حساب گوگل' }).click();
+  await page.getByRole('button', { name: provider === 'github' ? 'ورود با GitHub' : 'ورود با حساب گوگل' }).click();
   await page.getByRole('heading', { name: 'دستیار هوشمند', exact: true }).waitFor();
 }
 
@@ -69,7 +69,7 @@ try {
   console.log('PASS student profile, nightly habit, Back, and persisted chat (320px)');
 
   const merchant = await newPage('merchant', 390);
-  await signIn(merchant);
+  await signIn(merchant, 'github');
   assert.equal((await (await readApi('/api/habits', 'merchant')).json()).habits.length, 0);
   await send(merchant, 'صفحهٔ طلب مشتری‌ها بساز');
   await merchant.getByRole('button', { name: 'تأیید و اجرا' }).click();

@@ -1,10 +1,10 @@
 import React from 'react';
-import { Bot, Check, LogIn, ShieldCheck } from 'lucide-react';
+import { Bot, Check, Github, LogIn, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export const AuthScreen: React.FC = () => {
-  const { signInWithGoogle, authError } = useAuth();
+  const { signInWithGoogle, signInWithGithub, signingIn, authError } = useAuth();
 
   return (
     <main className="min-h-screen w-full overflow-x-hidden bg-[#F6F8FA] text-[#0E1116] flex flex-col justify-between px-5 py-6 pb-safe pt-safe">
@@ -68,10 +68,20 @@ export const AuthScreen: React.FC = () => {
         <button
           type="button"
           onClick={signInWithGoogle}
-          className="w-full min-h-[52px] rounded-[22px] btn-dark text-sm font-bold flex items-center justify-center gap-2"
+          disabled={signingIn}
+          className="w-full min-h-[52px] rounded-[22px] btn-dark text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
         >
           <LogIn className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
           <span>ورود با حساب گوگل</span>
+        </button>
+        <button
+          type="button"
+          onClick={signInWithGithub}
+          disabled={signingIn}
+          className="w-full min-h-[52px] rounded-[22px] card-surface text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+        >
+          <Github className="w-4 h-4" aria-hidden="true" />
+          <span>ورود با GitHub</span>
         </button>
         <PWAInstallButton variant="full" />
       </div>

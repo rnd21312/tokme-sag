@@ -83,7 +83,7 @@ export async function startAcceptanceServer() {
       if (!uid) throw new Error('Unknown test identity');
       return {
         uid, sub: uid, email: `${uid}@example.test`, name: uid, aud: 'local-fixtures', iss: 'local-fixtures',
-        exp: 0, iat: 0, auth_time: 0, firebase: { identities: {}, sign_in_provider: 'google.com' },
+        exp: 0, iat: 0, auth_time: 0, firebase: { identities: {}, sign_in_provider: uid === 'merchant' ? 'github.com' : 'google.com' },
       };
     });
     restoreAuth = () => authStub.mock.restore();

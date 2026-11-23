@@ -1,17 +1,20 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
-  User,
+  type AuthProvider as FirebaseAuthProvider,
+  type User,
   onAuthStateChanged,
   signInWithPopup,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import { auth, githubAuthProvider, googleAuthProvider } from '../lib/firebase';
 
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
   authError: string | null;
+  signingIn: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithGithub: () => Promise<void>;
   signOut: () => Promise<void>;
   getToken: () => Promise<string | null>;
 }
@@ -24,6 +27,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
@@ -33,17 +37,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => unsub();
   }, []);
 
-  const signInWithGoogle = async () => {
+  const signIn = async (provider: FirebaseAuthProvider, name: string) => {
     setAuthError(null);
+    setSigningIn(true);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      await signInWithPopup(auth, provider);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user') {
         setAuthError('پنجره ورود بسته شد. دوباره تلاش کنید.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('مرورگر پنجرهٔ ورود را مسدود کرده است. پنجره‌های بازشو را برای این سایت مجاز کنید.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(`ورود با ${name} هنوز در تنظیمات احراز هویت فعال نشده است.`);
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError('دامنهٔ فعلی هنوز برای ورود در Firebase مجاز نشده است.');
+      } else if (code === 'auth/account-exists-with-different-credential') {
+        setAuthError('برای این ایمیل حسابی با روش ورود دیگری وجود دارد. ابتدا با همان روش وارد شوید.');
       } else {
-        setAuthError('خطا در ورود با حساب گوگل. لطفاً دوباره امتحان کنید.');
+        setAuthError(`خطا در ورود با ${name}. لطفاً دوباره امتحان کنید.`);
       }
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -58,7 +73,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, authError, signInWithGoogle, signOut, getToken }}
+      value={{
+        user, loading, authError, signingIn, signOut, getToken,
+        signInWithGoogle: () => signIn(googleAuthProvider, 'گوگل'),
+        signInWithGithub: () => signIn(githubAuthProvider, 'GitHub'),
+      }}
     >
       {children}
     </AuthContext.Provider>
