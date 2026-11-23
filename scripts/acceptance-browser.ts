@@ -83,6 +83,34 @@ try {
   assert.equal((await (await readApi('/api/habits', 'student')).json()).habits.length, 0);
   console.log('PASS edit and delete an existing habit from chat');
 
+  await send(student, 'مدیریت مالی نیاز دارم');
+  await student.getByRole('button', { name: 'تأیید و اجرا', exact: true }).click();
+  await student.getByText('ذخیره و اعمال شد.', { exact: true }).nth(3).waitFor();
+  await student.getByRole('button', { name: 'مشاهده', exact: true }).last().click();
+  await student.waitForURL('**/finance');
+  await student.getByRole('button', { name: 'ثبت موجودی فعلی', exact: true }).click();
+  await student.getByLabel('موجودی فعلی به تومان').fill('۵۰٬۰۰۰');
+  await student.getByRole('button', { name: 'ذخیره', exact: true }).click();
+  await student.getByRole('button', { name: 'اصلاح موجودی فعلی' }).waitFor();
+  await student.getByRole('button', { name: 'ثبت دستی تراکنش' }).click();
+  await student.getByLabel('مبلغ تراکنش به تومان').fill('۱۵۰۰۰');
+  await student.getByLabel('این هزینه قابل‌کاهش است').check();
+  await student.getByRole('button', { name: 'ثبت تراکنش', exact: true }).click();
+  await student.getByRole('heading', { name: 'نمودار درآمد و هزینه' }).waitFor();
+  await student.getByText(formatToman(35_000), { exact: true }).waitFor();
+  await student.getByRole('button', { name: '۷ روز اخیر' }).click();
+  await student.getByText(formatToman(35_000), { exact: true }).waitFor();
+  await student.getByRole('button', { name: 'افزودن هدف پس‌انداز' }).click();
+  await student.getByLabel('عنوان هدف').fill('هدف آزمایشی');
+  await student.getByLabel('مبلغ هدف به تومان').fill('۶۰٬۰۰۰');
+  await student.getByRole('button', { name: 'ذخیره', exact: true }).click();
+  await student.getByText('فاصلهٔ موجودی تا هدف: ' + formatToman(25_000)).waitFor();
+  const studentFinance = await (await readApi('/api/finance', 'student')).json();
+  assert.equal(studentFinance.summary.balance, 35_000);
+  assert.equal(studentFinance.summary.unnecessaryExpense, 15_000);
+  assert.equal(await student.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  console.log('PASS chat finance setup, balance, avoidable expenses, report range, and saving target (320px)');
+
   const merchant = await newPage('merchant', 390);
   await signIn(merchant, 'github');
   assert.equal((await (await readApi('/api/habits', 'merchant')).json()).habits.length, 0);

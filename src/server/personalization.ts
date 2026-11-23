@@ -3,6 +3,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db/index.ts';
 import * as schema from '../db/schema.ts';
 import { adaptablePages, corePages, homeMetrics, type HomePreferences, type Personalization } from '../types/personalization.ts';
+import { getFinanceSettings } from './financeOverview.ts';
 
 export function readHomePreferences(value: unknown): HomePreferences | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -24,7 +25,7 @@ export function readHomePreferences(value: unknown): HomePreferences | null {
 export async function getPersonalization(userId: number, database: Pick<typeof db, 'select' | 'execute'> = db): Promise<Personalization> {
   const owned = (table: { userId: AnyPgColumn }) =>
     eq(table.userId, userId);
-  const [result, [config]] = await Promise.all([
+  const [result, [config], finance] = await Promise.all([
     database.execute<Record<string, number>>(sql`select
       (select count(*)::int from ${schema.tasks} where ${owned(schema.tasks)} and ${schema.tasks.status} not in ('done', 'cancelled')) as tasks,
       (select count(*)::int from ${schema.tasks} where ${owned(schema.tasks)}) as all_tasks,
@@ -44,16 +45,19 @@ export async function getPersonalization(userId: number, database: Pick<typeof d
       (select count(*)::int from ${schema.wakeCheckIns} where ${owned(schema.wakeCheckIns)}) as wakes,
       (select count(*)::int from ${schema.weeklyReviews} where ${owned(schema.weeklyReviews)}) as weekly,
       (select count(*)::int from ${schema.assistantTurns} where ${owned(schema.assistantTurns)} and ${schema.assistantTurns.decision} = 'applied'
-        and (${schema.assistantTurns.content} ? 'weeklyDraft' or ${schema.assistantTurns.content} ? 'suggestedHabits')) as drafts`),
+        and (${schema.assistantTurns.content} ? 'weeklyDraft' or ${schema.assistantTurns.content} ? 'suggestedHabits')) as drafts,
+      (select count(*)::int from ${schema.assistantTurns} where ${owned(schema.assistantTurns)} and ${schema.assistantTurns.decision} = 'applied'
+        and ${schema.assistantTurns.content} ? 'financeSettings') as finance_setup`),
     database.select({ content: schema.assistantTurns.content }).from(schema.assistantTurns)
       .where(and(eq(schema.assistantTurns.userId, userId), eq(schema.assistantTurns.decision, 'applied'),
         isNotNull(sql`${schema.assistantTurns.content}->'homePreferences'`)))
       .orderBy(desc(schema.assistantTurns.id)).limit(1),
+    getFinanceSettings(userId, database),
   ]);
   const row = result.rows[0];
   const home = config?.content.homePreferences ?? null;
   const activity = {
-    daily: row.daily + row.drafts, tasks: row.all_tasks, habits: row.habits, finance: row.finance + row.budgets + row.receivables,
+    daily: row.daily + row.drafts, tasks: row.all_tasks, habits: row.habits, finance: row.finance + row.budgets + row.receivables + row.finance_setup,
     goals: row.goals, projects: row.projects, career: row.jobs + row.skills + row.learning,
     university: row.university, lifestyle: row.lifestyle + row.wakes, workspace: row.workspace,
     weekly: row.weekly + row.all_tasks + row.habits + row.daily, dashboard: 0,
@@ -63,5 +67,5 @@ export async function getPersonalization(userId: number, database: Pick<typeof d
   if (home || available.length) sections.push('dashboard');
   const metrics = Object.fromEntries((home?.metrics ?? homeMetrics.filter((metric) => available.includes(metric)))
     .map((metric) => [metric, row[metric]]));
-  return { sections, home, metrics };
+  return { sections, home, metrics, financePageId: finance?.workspacePageId };
 }

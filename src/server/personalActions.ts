@@ -72,7 +72,8 @@ export function preparePersonalEntry(raw: Record<string, unknown>, today: string
       if (!txType || !positiveToman(amount)) return null;
       const transactionCategory = text(raw.txCategory) ?? 'سایر';
       return { type: 'log_transaction', summary: [transactionLabels[txType], transactionCategory, formatToman(amount)].join(' · '),
-        payload: { txType, amountToman: amount, category: transactionCategory, description: text(raw.txDescription, 2000), dateGregorian: date ?? today } };
+        payload: { txType, amountToman: amount, category: transactionCategory, description: text(raw.txDescription, 2000),
+          dateGregorian: date ?? today, isUnnecessary: txType === 'expense' && raw.isUnnecessary === true } };
     }
     case 'set_budget': {
       const budgetCategory = text(raw.txCategory);
@@ -178,7 +179,7 @@ export async function applyPersonalEntry(tx: Writer, userId: number, action: Pro
       const txType = transactionTypes.find((type) => type === p.txType);
       if (!date || !txType || !category || !positiveToman(p.amountToman)) return false;
       await tx.insert(schema.transactions).values({ userId, txType, category, amountToman: p.amountToman,
-        dateGregorian: date, description: text(p.description, 2000) });
+        dateGregorian: date, description: text(p.description, 2000), isUnnecessary: txType === 'expense' && p.isUnnecessary === true });
       return true;
     }
     case 'set_budget': {

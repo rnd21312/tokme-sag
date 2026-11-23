@@ -44,6 +44,10 @@ import { parsePastedWeeklyPlan, readWeeklyDraft, weeklyDraftSummary } from './we
 import { extractKnownSetup } from './setupAssistant.ts';
 import { prepareRecordChange } from './recordChanges.ts';
 import { recordKinds } from '../types/recordChanges.ts';
+import { calculateFinance, financeRange, getFinanceSettings, validBalance } from './financeOverview.ts';
+import { listWorkspaces } from './workspaces.ts';
+import { formatToman } from '../utils/jalali.ts';
+import { positiveToman } from '../utils/workspaceValidation.ts';
 import { readWorkspaceContext, sampleWorkspace, workspaceActions, workspaceIntent, workspaceProposal } from './workspaceAssistant.ts';
 
 export type { ProposedAssistantAction, AssistantWidgetType };
@@ -144,18 +148,12 @@ export async function gatherUserContextSnapshot(userId: number) {
     }));
 
   const currentJalaliMonth = getCurrentJalaliMonthKey(today);
+  const financial = calculateFinance(txRows, financeRange(today)!, today, await getFinanceSettings(userId));
   const completedTodayHabitIds = new Set(
     habitLogRows
       .filter((l) => l.dateGregorian === today && l.completed)
       .map((l) => l.habitId)
   );
-
-  const monthExpenses = txRows
-    .filter((t) => t.txType === 'expense')
-    .reduce((sum, t) => sum + t.amountToman, 0);
-  const monthIncome = txRows
-    .filter((t) => t.txType === 'income')
-    .reduce((sum, t) => sum + t.amountToman, 0);
 
   const sleepAnalysis = analyzeSleepTrend(sleepRows);
 
@@ -194,8 +192,10 @@ export async function gatherUserContextSnapshot(userId: number) {
     learningResources: resourceRows,
     finance: {
       totalRecordedTransactions: txRows.length,
-      totalExpenseToman: txRows.length > 0 ? monthExpenses : null,
-      totalIncomeToman: txRows.length > 0 ? monthIncome : null,
+      totalExpenseToman: financial.summary.totalExpense,
+      totalIncomeToman: financial.summary.totalIncome,
+      currentBalanceToman: financial.summary.balance,
+      flaggedExpenseToman: financial.summary.unnecessaryExpense,
       recentTransactions: txRows.slice(-5),
     },
     sleepAnalysis,
@@ -219,7 +219,7 @@ const actionFields = {
   actionType: {
     type: Type.STRING,
     description:
-      'create_task | complete_task | reschedule_task | create_event | add_schedule_block | save_weekly_plan | toggle_habit | create_habit | save_suggested_habits | create_goal | create_project | create_courses | update_profile | create_job_application | set_budget | log_transaction | log_sleep | create_journal | remember_fact | create_workspace | revise_workspace | add_workspace_records | record_receivable_payment | customize_home | edit_record | delete_record | none',
+      'create_task | complete_task | reschedule_task | create_event | add_schedule_block | save_weekly_plan | toggle_habit | create_habit | save_suggested_habits | create_goal | create_project | create_courses | update_profile | create_job_application | set_budget | configure_finance | log_transaction | log_sleep | create_journal | remember_fact | create_workspace | revise_workspace | add_workspace_records | record_receivable_payment | customize_home | edit_record | delete_record | none',
   },
   actionSummary: {
     type: Type.STRING,
@@ -283,6 +283,10 @@ const actionFields = {
     description: 'daily | feelings | event | problem | success | free',
   },
   entryDescription: { type: Type.STRING },
+  openingAmountToman: { type: Type.NUMBER },
+  savingTargetAmountToman: { type: Type.NUMBER },
+  savingTargetTitle: { type: Type.STRING },
+  isUnnecessary: { type: Type.BOOLEAN },
   goalTimeframe: { type: Type.STRING, enum: ['short', 'medium', 'long'] },
   company: { type: Type.STRING },
   jobStatus: { type: Type.STRING },
@@ -333,6 +337,8 @@ export async function runSmartAssistant(params: {
   readMemory?: typeof readRelevantMemories;
   readWorkspaces?: typeof readWorkspaceContext;
   prepareRecordChange?: typeof prepareRecordChange;
+  readFinanceSettings?: typeof getFinanceSettings;
+  listFinancePages?: typeof listWorkspaces;
   now?: Date;
 } = {}): Promise<AssistantReply> {
   if (params.history.length === 0 && /^(سلام|درود)[!؟?.،\s]*$/u.test(params.message)) {
@@ -345,6 +351,25 @@ export async function runSmartAssistant(params: {
   }
 
   const plain = params.message.replace(/[؟?!،.]/gu, '').replace(/\s+/gu, ' ').trim();
+  const financeRequest = /^(?:من )?مدیریت مالی (?:نیاز دارم|می[‌ ]?خوام|می[‌ ]?خواهم)$/u.test(plain) ||
+    /(?:صفحه|داشبورد).{0,160}(?:درآمد.{0,35}هزینه|هزینه.{0,35}درآمد|در می[‌ ]?ارم|درمیارم|مدیریت مالی)/u.test(plain) ||
+    /(?:موجودی).{0,130}(?:همیشه.{0,40}نشون|همیشه.{0,40}نشان|آپدیت|به[‌ ]?روز|آمار|نمودار|ساجست)/u.test(plain);
+  const mentionsMoney = /[۰-۹٠-٩0-9]|صفر|هزار|میلیون|میلیارد/u.test(plain) && /توم[اَ]?ن|ریال|صفر/u.test(plain);
+  if (financeRequest && !mentionsMoney && !/حذف|ویرایش|تغییر بده|طلب مشتری|ثبت کن.*تومان/u.test(plain)) {
+    const settings = await (dependencies.readFinanceSettings ?? getFinanceSettings)(params.userId);
+    const pages = settings?.workspacePageId ? [] : await (dependencies.listFinancePages ?? listWorkspaces)(params.userId);
+    const financialPages = pages.filter(({ kind, title }) => kind === 'records' && /در[آا]مد\s*و\s*هزینه|هزینه\s*و\s*در[آا]مد/u.test(title));
+    const active = financialPages.find(({ id }) => params.activePage === `workspace-${id}`);
+    const legacy = active ?? (financialPages.length === 1 ? financialPages[0] : undefined);
+    const proposedAction: ProposedAssistantAction | null = !settings || legacy ? {
+      type: 'configure_finance', summary: 'مدیریت مالی · موجودی زنده، گزارش بازه‌ای و هدف پس‌انداز',
+      payload: legacy ? { workspacePageId: legacy.id } : {},
+    } : null;
+    const message = 'صفحهٔ مدیریت مالی، درآمد و هزینهٔ ثبت‌شده، نمودار بازه‌ای و هزینه‌های قابل‌کاهش را یکجا نشان می‌دهد.' +
+      (settings?.opening ? '' : ' برای شروع محاسبهٔ موجودی، مبلغ موجودی فعلی‌ات را به تومان بگو.') +
+      (proposedAction ? ' برای افزودن بخش، پیشنهاد را تأیید کن.' : ' از کارت مالی می‌توانی آن را باز کنی.');
+    return { reply: message, widgets: ['finance_summary'], proposedAction, provider: 'local' };
+  }
   const weeklyDraft = parsePastedWeeklyPlan(params.message);
   if (weeklyDraft) return {
     reply: 'کل برنامه آماده است. موارد نیازمند تأیید جدا می‌مانند و بلوک‌های «به بعد» بدون ساعت پایان ثبت می‌شوند.',
@@ -408,6 +433,7 @@ export async function runSmartAssistant(params: {
 ${pageContextHint}
 تاریخ امروز تهران: ${today}
 قوانین قطعی تو:
+درخواست صفحهٔ درآمد و هزینه، موجودی زنده، تحلیل خرج یا هدف پس‌انداز به بخش واقعی مدیریت مالی مربوط است. جدول عمومی موازی پیشنهاد نده. برای ثبت موجودی گفته‌شده configure_finance با openingAmountToman و برای هدف پس‌انداز درخواستی با savingTargetTitle و savingTargetAmountToman استفاده کن. موجودی اولیه درآمد نیست. برای گزارش، درآمد و هزینهٔ بازه را با موجودی حساب یکی نگیر. بدون مبلغ موجودی، مقدار نامشخص است. هزینه فقط وقتی قابل‌کاهش علامت می‌خورد که کاربر آن را غیرضروری اعلام کرده باشد (isUnnecessary=true). اسم داخلی اقدام‌ها را به کاربر نگو.
 1. فقط به زبان فارسی، با لحن مستقیم، صریح، مسئولیت‌پذیر و بدون کلیشه‌های انگیزشی صحبت کن.
 2. پاسخ‌ها کوتاه، کاربردی و بدون پرگویی باشند؛ برای نمایش داده‌های زنده به جای لیست متنی طولانی، ویجت مناسب را در فیلد widgets پیشنهاد بده تا کارت تعاملی در چت رندر شود.
 3. فقط و فقط بر اساس داده‌های واقعی موجود در JSON زیر تحلیل بده. هیچ نمره، تاریخ، مبلغ، ساعت خواب یا پیشرفتی را از خودت نساز.
@@ -439,6 +465,7 @@ ${pageContextHint}
 - create_goal: ایجاد هدف جدید (taskTitle, taskCategory, taskPriority)
 - update_profile، create_courses، create_project، create_job_application، set_budget، save_weekly_plan، save_suggested_habits، customize_home و add_workspace_records طبق قواعد بالا اجرایی هستند.
 - log_transaction: ثبت هزینه/درآمد به تومان (txType: expense|income|debt|saving, amountToman, txCategory, txDescription)
+- configure_finance: موجودی مبنا یا هدف پس‌انداز (openingAmountToman، یا savingTargetTitle و savingTargetAmountToman).
 - log_sleep: ثبت ساعت خواب و بیداری (sleepTime, wakeTime, sleepQuality 1..5)
 - create_journal: ثبت یادداشت ژورنال (journalTitle, journalContent, journalCategory)
 
@@ -496,6 +523,24 @@ ${JSON.stringify(memory)}`;
   async function prepare(raw: Record<string, unknown>): Promise<ProposedAssistantAction | null> {
     const actionType = raw.actionType;
     if (typeof actionType !== 'string') return null;
+    if (actionType === 'configure_finance' && raw.hasProposedAction === true) {
+      const payload: Record<string, unknown> = {};
+      const summary: string[] = [];
+      const previousAnswer = params.history.at(-1);
+      const answeringBalance = previousAnswer?.role === 'assistant' && /مبلغ موجودی فعلی.*بگو/u.test(previousAnswer.text) &&
+        /توم[اَ]?ن|ریال|صفر/u.test(params.message) && !/خرج|درآمد|هزینه|خرید/u.test(params.message);
+      const amountMentioned = /[۰-۹٠-٩0-9]|صفر|هزار|میلیون|میلیارد/u.test(params.message);
+      if (amountMentioned && validBalance(raw.openingAmountToman) && (/موجودی|مانده\s*حساب/u.test(recordReference) || answeringBalance)) {
+        payload.openingAmount = raw.openingAmountToman;
+        summary.push(`ثبت موجودی مبنا: ${formatToman(raw.openingAmountToman)}`);
+      }
+      if (amountMentioned && positiveToman(raw.savingTargetAmountToman) && typeof raw.savingTargetTitle === 'string' && raw.savingTargetTitle.trim() && /هدف|پس[‌ ]?انداز/u.test(recordReference)) {
+        payload.targetTitle = raw.savingTargetTitle.trim().slice(0, 120);
+        payload.targetAmount = raw.savingTargetAmountToman;
+        summary.push(`${payload.targetTitle}: ${formatToman(raw.savingTargetAmountToman)}`);
+      }
+      return summary.length ? { type: 'configure_finance', summary: summary.join('\n'), payload } : null;
+    }
     if (actionType === 'edit_record' || actionType === 'delete_record') {
       const outcome = await (dependencies.prepareRecordChange ?? prepareRecordChange)(params.userId, raw, recordReference, params.activePage);
       recordClarification ??= outcome.clarification;
@@ -523,7 +568,8 @@ ${JSON.stringify(memory)}`;
       const suggestions = cleanNames(raw.habitSuggestions, 14);
       return suggestions.length ? { type: 'save_suggested_habits' as const, summary: suggestions.join('، '), payload: { suggestions } } : null;
     }
-    const entry = preparePersonalEntry(raw, today);
+    const entry = preparePersonalEntry(actionType === 'log_transaction' && !/غیر\s*ضروری|غیرضروری|نباید خرج|قابل[‌ ]?کاهش|خرج اضافه/u.test(params.message)
+      ? { ...raw, isUnnecessary: false } : raw, today);
     if (entry) return entry;
     if (actionType === 'create_habit') return prepareHabit(raw);
     if (!snapshot || !['reschedule_task', 'complete_task', 'toggle_habit', 'log_sleep'].includes(actionType)) return null;

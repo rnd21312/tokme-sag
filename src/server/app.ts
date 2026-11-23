@@ -59,7 +59,9 @@ import { addAssistantTurn, decideAssistantAction, listAssistantTurns } from './a
 import { deleteMemory, editMemory, listMemories, memoryInput } from './assistantMemory.ts';
 import { processDueHabitReminders, recordWake } from './habitReminders.ts';
 import { registerWorkspaceRoutes } from './workspaceRoutes.ts';
-import { receivableTotals } from './workspaces.ts';
+import { changeFinanceSettings, financeRange, readFinanceOverview, transactionTypes } from './financeOverview.ts';
+import { applyLegacyImport, readLegacyImport } from './financeImport.ts';
+import { positiveToman, validGregorianDate } from '../utils/workspaceValidation.ts';
 import { getVapidConfig, processDueReminders, sendPushToUser } from './push.ts';
 import { toNodeHandler } from 'better-auth/node';
 import { passwordAuth, passwordAuthEnabled } from './passwordAuth.ts';
@@ -1795,76 +1797,55 @@ export function createApiApp() {
 
   // ---------------- FINANCE ----------------
   app.get('/api/finance', async (req: AuthRequest, res) => {
+    const today = getTehranTodayGregorian();
+    const range = financeRange(today, req.query.from, req.query.to);
+    if (!range) return res.status(400).json({ error: 'بازه باید بین دو تاریخ معتبر و حداکثر یک‌ساله باشد.' });
     try {
-      const userId = req.dbUser!.id;
-      const today = getTehranTodayGregorian();
-      const monthJalali = getCurrentJalaliMonthKey(today);
-
-      const [txRows, budgetRows, workspaceReceivables] = await Promise.all([
-        db
-          .select()
-          .from(transactions)
-          .where(eq(transactions.userId, userId))
-          .orderBy(desc(transactions.dateGregorian)),
-        db
-          .select()
-          .from(budgets)
-          .where(
-            and(eq(budgets.userId, userId), eq(budgets.monthJalali, monthJalali))
-          ),
-        receivableTotals(userId),
-      ]);
-
-      const sumByType = (type: string) =>
-        txRows
-          .filter((t) => t.txType === type)
-          .reduce((acc, t) => acc + t.amountToman, 0);
-
-      const hasData = txRows.length > 0;
-      const totalIncome = hasData ? sumByType('income') : null;
-      const totalExpense = hasData ? sumByType('expense') : null;
-      const totalReceivable = hasData ? sumByType('receivable') : null;
-      const totalDebt = hasData ? sumByType('debt') : null;
-      const totalSaving = hasData ? sumByType('saving') : null;
-      const totalInvestment = hasData ? sumByType('investment') : null;
-      const balance =
-        hasData && totalIncome !== null && totalExpense !== null
-          ? totalIncome - totalExpense
-          : null;
-      const unnecessaryExpense = hasData
-        ? txRows
-            .filter((t) => t.txType === 'expense' && t.isUnnecessary)
-            .reduce((acc, t) => acc + t.amountToman, 0)
-        : null;
-
-      // Category breakdown for expenses
-      const categoryBreakdown: Record<string, number> = {};
-      for (const tx of txRows.filter((t) => t.txType === 'expense')) {
-        categoryBreakdown[tx.category] =
-          (categoryBreakdown[tx.category] || 0) + tx.amountToman;
-      }
-
-      res.json({
-        monthJalali,
-        hasData,
-        summary: {
-          totalIncome,
-          totalExpense,
-          balance,
-          totalReceivable,
-          totalDebt,
-          totalSaving,
-          totalInvestment,
-          unnecessaryExpense,
-        },
-        categoryBreakdown,
-        workspaceReceivables,
-        transactions: txRows,
-        budgets: budgetRows,
-      });
+      res.set('Cache-Control', 'no-store').json(await readFinanceOverview(req.dbUser!.id, range, today));
     } catch (error) {
       console.error('Error fetching finance data:', error);
       res.status(500).json({ error: 'خطا در دریافت اطلاعات مالی.' });
+    }
+  });
+
+  app.patch('/api/finance/settings', async (req: AuthRequest, res) => {
+    const { openingAmount, targetAmount, targetTitle } = req.body ?? {};
+    const input = {
+      ...(openingAmount !== undefined ? { openingAmount } : {}),
+      ...(targetAmount !== undefined ? { targetAmount, targetTitle } : {}),
+    };
+    if (!Object.keys(input).length) return res.status(400).json({ error: 'موجودی یا هدف را مشخص کن.' });
+    try {
+      const settings = await db.transaction((tx) => changeFinanceSettings(tx, req.dbUser!.id, input));
+      if (!settings) return res.status(400).json({ error: 'مبلغ یا عنوان هدف معتبر نیست.' });
+      res.json(settings);
+    } catch (error) {
+      console.error('Error saving finance settings:', error);
+      res.status(500).json({ error: 'ذخیرهٔ تنظیمات مالی انجام نشد.' });
+    }
+  });
+
+  app.get('/api/finance/import', async (req: AuthRequest, res) => {
+    try {
+      res.set('Cache-Control', 'no-store').json(await readLegacyImport(req.dbUser!.id));
+    } catch (error) {
+      console.error('Finance import preview failed:', error);
+      res.status(500).json({ error: 'پیش‌نمایش انتقال در دسترس نیست.' });
+    }
+  });
+
+  app.post('/api/finance/import', async (req: AuthRequest, res) => {
+    const revision = req.body?.revision;
+    if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
+      return res.status(400).json({ error: 'پیش‌نمایش انتقال نامعتبر است.' });
+    }
+    try {
+      const imported = await applyLegacyImport(req.dbUser!.id, revision);
+      if (!imported) return res.status(409).json({ error: 'جدول تغییر کرده است. دوباره پیش‌نمایش بگیر.' });
+      res.json({ imported });
+    } catch (error) {
+      console.error('Finance import failed:', error);
+      res.status(500).json({ error: 'انتقال تراکنش‌ها انجام نشد.' });
     }
   });
 
@@ -1873,7 +1854,8 @@ export function createApiApp() {
       const { txType, amountToman, category, description, dateGregorian, projectId, isUnnecessary } =
         req.body || {};
       const amount = Number(amountToman);
-      if (!txType || !category || Number.isNaN(amount) || amount <= 0) {
+      if (!transactionTypes.some((type) => type === txType) || typeof category !== 'string' || !category.trim() ||
+        !positiveToman(amount) || (dateGregorian != null && !validGregorianDate(dateGregorian))) {
         return res
           .status(400)
           .json({ error: 'نوع تراکنش، دسته‌بندی و مبلغ معتبر به تومان الزامی است.' });
@@ -1910,6 +1892,24 @@ export function createApiApp() {
     } catch (error) {
       console.error('Error deleting transaction:', error);
       res.status(500).json({ error: 'خطا در حذف تراکنش.' });
+    }
+  });
+
+  app.patch('/api/finance/transactions/:id/avoidable', async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    const value = req.body?.isUnnecessary;
+    if (!Number.isInteger(id) || id < 1 || id > 2_147_483_647 || typeof value !== 'boolean') {
+      return res.status(400).json({ error: 'هزینه یا نشان آن معتبر نیست.' });
+    }
+    try {
+      const [updated] = await db.update(transactions).set({ isUnnecessary: value }).where(and(
+        eq(transactions.id, id), eq(transactions.userId, req.dbUser!.id), eq(transactions.txType, 'expense'),
+      )).returning({ id: transactions.id });
+      if (!updated) return res.status(404).json({ error: 'هزینه پیدا نشد.' });
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Expense flag update failed:', error);
+      res.status(500).json({ error: 'علامت‌گذاری هزینه انجام نشد.' });
     }
   });
 

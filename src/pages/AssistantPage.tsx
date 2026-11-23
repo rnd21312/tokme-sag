@@ -484,16 +484,22 @@ export const AssistantPage: React.FC<{
             )}
           </div>
           <div className="grid grid-cols-2 gap-2">
+            <div className="col-span-2 rounded-[12px] bg-white p-2.5">
+              <p className="text-[10px] text-[#5B6475]">موجودی فعلی</p>
+              <p className="text-xs font-extrabold text-[#0891B2] mt-0.5 tabular-nums">
+                {liveData.financeSummary.balance === null ? 'موجودی مبنا ثبت نشده' : formatToman(liveData.financeSummary.balance)}
+              </p>
+            </div>
             <div className="rounded-[12px] bg-white p-2.5">
-              <p className="text-[10px] text-[#5B6475]">هزینه کل</p>
+              <p className="text-[10px] text-[#5B6475]">هزینهٔ این ماه</p>
               <p className="text-xs font-extrabold text-[#0E1116] mt-0.5 tabular-nums">
                 {formatToman(liveData.financeSummary.totalExpense)}
               </p>
             </div>
             <div className="rounded-[12px] bg-white p-2.5">
-              <p className="text-[10px] text-[#5B6475]">مانده</p>
+              <p className="text-[10px] text-[#5B6475]">درآمد این ماه</p>
               <p className="text-xs font-extrabold text-[#0891B2] mt-0.5 tabular-nums">
-                {formatToman(liveData.financeSummary.balance)}
+                {formatToman(liveData.financeSummary.totalIncome)}
               </p>
             </div>
           </div>

@@ -20,6 +20,7 @@ export interface Personalization {
   sections: AppPageId[];
   home: HomePreferences | null;
   metrics: Partial<Record<HomeMetric, number>>;
+  financePageId?: number;
 }
 
 export interface WeeklyDraftBlock {

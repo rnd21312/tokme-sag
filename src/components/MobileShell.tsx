@@ -94,6 +94,7 @@ export const MobileShell: React.FC = () => {
   const [quickTaskOpen, setQuickTaskOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [personalization, setPersonalization] = useState<Personalization | null>(null);
+  const [legacyWorkspaceId, setLegacyWorkspaceId] = useState<number | null>(null);
   const [pendingAgentPrompt, setPendingAgentPrompt] = useState<{ text: string; page: string } | null>(null);
 
   const triggerRefresh = () => setRefreshKey((k) => k + 1);
@@ -148,6 +149,7 @@ export const MobileShell: React.FC = () => {
   }, []);
 
   const navigate = (page: AppPageId, id?: number) => {
+    setLegacyWorkspaceId(null);
     const path = page === 'workspace' ? workspacePath(id) : pagePath(page);
     if (window.location.pathname !== path) window.history.pushState(null, '', path);
     setActivePage(page);
@@ -251,12 +253,21 @@ export const MobileShell: React.FC = () => {
             {activePage === 'projects' && <ProjectsPage refreshKey={refreshKey} />}
             {activePage === 'career' && <CareerPage refreshKey={refreshKey} />}
             {activePage === 'finance' && <FinancePage refreshKey={refreshKey}
-              baselineMonth={personalization?.home?.financeBaselineMonth} onOpenWorkspace={(id) => navigate('workspace', id)} />}
+              onRefresh={triggerRefresh} onOpenWorkspace={(id) => navigate('workspace', id)} />}
             {activePage === 'workspace' && (
               <Suspense fallback={<PageLoader label="در حال بارگذاری فضا…" />}>
-                <WorkspacePage key={workspaceId ?? 'list'} pageId={workspaceId} refreshKey={refreshKey}
+                {workspaceId && workspaceId === personalization?.financePageId && legacyWorkspaceId !== workspaceId ? (
+                  <>
+                    <button className="min-h-11 text-sm text-[#0E6575]" type="button" onClick={() => setLegacyWorkspaceId(workspaceId)}>مشاهده جدول قبلی</button>
+                    <FinancePage title="درآمد و هزینه" refreshKey={refreshKey} onRefresh={triggerRefresh} onOpenWorkspace={(id) => navigate('workspace', id)} />
+                  </>
+                ) : <>
+                  {legacyWorkspaceId === workspaceId && workspaceId !== null && <button className="min-h-11 text-sm text-[#0E6575]"
+                    type="button" onClick={() => setLegacyWorkspaceId(null)}>بازگشت به گزارش مالی</button>}
+                  <WorkspacePage key={workspaceId ?? 'list'} pageId={workspaceId} refreshKey={refreshKey}
                   onOpenWorkspace={(id) => navigate('workspace', id)} onBack={() => navigate('workspace')}
                   onOpenChat={() => navigate('assistant')} onDataMutated={triggerRefresh} />
+                </>}
               </Suspense>
             )}
             {activePage === 'lifestyle' && <LifestylePage refreshKey={refreshKey} />}

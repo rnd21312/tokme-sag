@@ -63,6 +63,7 @@ const descriptors: Record<RecordKind, Descriptor> = {
   } },
   transaction: { table: tables.transactions, label: 'تراکنش', title: ['description','category'], fields: {
     description: note('شرح'), category: field('دسته'), amountToman: field('مبلغ', positiveToman),
+    isUnnecessary: field('قابل‌کاهش', (value) => typeof value === 'boolean'),
     dateGregorian: date('تاریخ'), txType: field('نوع', oneOf(...Object.keys(transactionLabels))),
   } },
   budget: { table: tables.budgets, label: 'بودجه', title: ['category'], fields: {

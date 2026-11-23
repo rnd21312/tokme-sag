@@ -416,6 +416,7 @@ export type AssistantActionType =
   | 'create_project'
   | 'create_job_application'
   | 'set_budget'
+  | 'configure_finance'
   | 'create_courses'
   | 'update_profile'
   | 'save_weekly_plan'

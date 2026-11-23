@@ -1,5 +1,6 @@
 import type { AssistantWidgetType, ProposedAssistantAction } from '../utils/lifeLogic.ts';
 import type { HomePreferences, WeeklyDraft } from './personalization.ts';
+import type { FinanceSettings } from './finance.ts';
 
 export type ChatRetentionDays = 7 | 30 | 90 | null;
 
@@ -22,6 +23,7 @@ export interface AssistantTurnContent {
   personalAction?: ProposedAssistantAction;
   workspacePageId?: number;
   homePreferences?: HomePreferences;
+  financeSettings?: FinanceSettings;
   weeklyDraft?: WeeklyDraft;
   suggestedHabits?: string[];
   chatHidden?: true;
