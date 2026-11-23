@@ -27,6 +27,8 @@ export const ACTION_TARGET_PAGE: Record<AssistantActionType, AppPageId> = {
   add_workspace_records: 'workspace',
   customize_home: 'dashboard',
   apply_plan: 'dashboard',
+  edit_record: 'dashboard',
+  delete_record: 'dashboard',
   record_receivable_payment: 'workspace',
 };
 
@@ -56,5 +58,7 @@ export const ACTION_LABEL: Record<AssistantActionType, string> = {
   add_workspace_records: 'ثبت ردیف‌ها',
   customize_home: 'شخصی‌سازی نمای کلی',
   apply_plan: 'اعمال برنامه',
+  edit_record: 'ویرایش مورد موجود',
+  delete_record: 'حذف مورد موجود',
   record_receivable_payment: 'ثبت پرداخت مشتری',
 };

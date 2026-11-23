@@ -71,6 +71,17 @@ try {
   const studentSections = await (await readApi('/api/personalization', 'student')).json();
   assert.ok(studentSections.sections.includes('habits') && !studentSections.sections.includes('finance'));
   console.log('PASS student profile, nightly habit, Back, and persisted chat (320px)');
+  await send(student, 'عنوان عادت مسواک شب را به مسواک قبل خواب تغییر بده');
+  await student.getByText(/مسواک شب ← مسواک قبل خواب/u).waitFor();
+  await student.getByRole('button', { name: 'تأیید و اجرا', exact: true }).click();
+  await student.getByText('ذخیره و اعمال شد.', { exact: true }).nth(1).waitFor();
+  const editedHabits = await (await readApi('/api/habits', 'student')).json();
+  assert.equal(editedHabits.habits[0].title, 'مسواک قبل خواب');
+  await send(student, 'عادت مسواک قبل خواب را حذف کن');
+  await student.getByRole('button', { name: 'تأیید و حذف', exact: true }).click();
+  await student.getByText('ذخیره و اعمال شد.', { exact: true }).nth(2).waitFor();
+  assert.equal((await (await readApi('/api/habits', 'student')).json()).habits.length, 0);
+  console.log('PASS edit and delete an existing habit from chat');
 
   const merchant = await newPage('merchant', 390);
   await signIn(merchant, 'github');

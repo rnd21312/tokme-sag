@@ -26,6 +26,7 @@ import {
 import { formatToman, toPersianDigits } from '../utils/jalali';
 import { AppPageId, HabitItem, ScheduleBlock, TaskItem } from '../types/life';
 import { isChatRetentionDays, type AssistantTurn, type ChatRetentionDays } from '../types/assistant';
+import { recordKinds, recordPages } from '../types/recordChanges';
 import {
   AssistantActionType,
   AssistantWidgetType,
@@ -686,9 +687,9 @@ export const AssistantPage: React.FC<{
             const actionLabel = m.proposedAction
               ? ACTION_LABEL[m.proposedAction.type] || 'اقدام پیشنهادی'
               : '';
-            const targetPage = m.proposedAction
-              ? ACTION_TARGET_PAGE[m.proposedAction.type]
-              : null;
+            const recordKind = recordKinds.find((kind) => kind === m.proposedAction?.payload.kind);
+            const targetPage = m.proposedAction ? (recordKind && ['edit_record', 'delete_record'].includes(m.proposedAction.type)
+              ? recordPages[recordKind] : ACTION_TARGET_PAGE[m.proposedAction.type]) : null;
 
             return (
               <div
@@ -770,7 +771,7 @@ export const AssistantPage: React.FC<{
                         >
                           <Check className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />
                           <span>
-                            {applyingId === m.id ? 'در حال اجرا...' : 'تأیید و اجرا'}
+                            {applyingId === m.id ? 'در حال اجرا...' : m.proposedAction.type === 'delete_record' ? 'تأیید و حذف' : 'تأیید و اجرا'}
                           </span>
                         </button>
                         <button

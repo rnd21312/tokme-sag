@@ -24,6 +24,14 @@ const migratedTables = new Set([
 ]);
 
 function modelFixture(prompt: string, content: string) {
+  if (prompt.includes('مسواک شب') && prompt.includes('تغییر بده')) return {
+    reply: 'ویرایش آمادهٔ تأیید است.', hasProposedAction: true, actionType: 'edit_record', recordKind: 'habit',
+    recordName: 'مسواک شب', recordChanges: [{ field: 'title', textValue: 'مسواک قبل خواب' }],
+  };
+  if (prompt.includes('مسواک قبل خواب') && prompt.includes('حذف کن')) return {
+    reply: 'حذف آمادهٔ تأیید است.', hasProposedAction: true, actionType: 'delete_record',
+    recordKind: 'habit', recordName: 'مسواک قبل خواب',
+  };
   if (prompt.includes('مسواک')) return {
     reply: 'یادآوری مسواک آمادهٔ تأیید است.', hasProposedAction: true, actionType: 'create_habit',
     taskTitle: 'مسواک شب', habitFrequency: 'daily', habitTrigger: 'fixed', taskTime: '23:00',

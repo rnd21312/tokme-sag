@@ -42,6 +42,8 @@ import { cleanNames, preparePersonalEntry } from './personalActions.ts';
 import { readHomePreferences } from './personalization.ts';
 import { parsePastedWeeklyPlan, readWeeklyDraft, weeklyDraftSummary } from './weeklyDraft.ts';
 import { extractKnownSetup } from './setupAssistant.ts';
+import { prepareRecordChange } from './recordChanges.ts';
+import { recordKinds } from '../types/recordChanges.ts';
 import { readWorkspaceContext, sampleWorkspace, workspaceActions, workspaceIntent, workspaceProposal } from './workspaceAssistant.ts';
 
 export type { ProposedAssistantAction, AssistantWidgetType };
@@ -217,7 +219,7 @@ const actionFields = {
   actionType: {
     type: Type.STRING,
     description:
-      'create_task | complete_task | reschedule_task | create_event | add_schedule_block | save_weekly_plan | toggle_habit | create_habit | save_suggested_habits | create_goal | create_project | create_courses | update_profile | create_job_application | set_budget | log_transaction | log_sleep | create_journal | remember_fact | create_workspace | revise_workspace | add_workspace_records | record_receivable_payment | customize_home | none',
+      'create_task | complete_task | reschedule_task | create_event | add_schedule_block | save_weekly_plan | toggle_habit | create_habit | save_suggested_habits | create_goal | create_project | create_courses | update_profile | create_job_application | set_budget | log_transaction | log_sleep | create_journal | remember_fact | create_workspace | revise_workspace | add_workspace_records | record_receivable_payment | customize_home | edit_record | delete_record | none',
   },
   actionSummary: {
     type: Type.STRING,
@@ -284,6 +286,17 @@ const actionFields = {
   goalTimeframe: { type: Type.STRING, enum: ['short', 'medium', 'long'] },
   company: { type: Type.STRING },
   jobStatus: { type: Type.STRING },
+  recordKind: { type: Type.STRING, enum: [...recordKinds] },
+  recordName: { type: Type.STRING, description: 'عبارت شناساییِ مورد موجود، ترجیحاً عین عبارت کاربر' },
+  recordId: { type: Type.INTEGER, description: 'فقط شمارهٔ رکوردی که کاربر گفته' },
+  recordPage: { type: Type.STRING, description: 'نام صفحهٔ سفارشی برای ردیف' },
+  recordDate: { type: Type.STRING, description: 'تاریخ فعلی رکورد برای رفع ابهام، YYYY-MM-DD' },
+  recordDay: { type: Type.INTEGER, description: 'روز فعلی بلوک هفته برای رفع ابهام، ۰ شنبه تا ۶ جمعه' },
+  recordMonth: { type: Type.STRING, description: 'ماه شمسی فعلی بودجه برای رفع ابهام، مانند 1405-09' },
+  recordChanges: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
+    field: { type: Type.STRING }, textValue: { type: Type.STRING }, numberValue: { type: Type.NUMBER },
+    boolValue: { type: Type.BOOLEAN }, clear: { type: Type.BOOLEAN },
+  }, required: ['field'] } },
   projectStatus: { type: Type.STRING },
   courseNames: { type: Type.ARRAY, items: { type: Type.STRING } },
   habitSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -319,6 +332,7 @@ export async function runSmartAssistant(params: {
   readSnapshot?: typeof gatherUserContextSnapshot;
   readMemory?: typeof readRelevantMemories;
   readWorkspaces?: typeof readWorkspaceContext;
+  prepareRecordChange?: typeof prepareRecordChange;
   now?: Date;
 } = {}): Promise<AssistantReply> {
   if (params.history.length === 0 && /^(سلام|درود)[!؟?.،\s]*$/u.test(params.message)) {
@@ -387,6 +401,9 @@ export async function runSmartAssistant(params: {
   const today = snapshot?.todayGregorian ?? getTehranTodayGregorian(dependencies.now);
   const knownSetup = extractKnownSetup(params.message, today);
   const skipTransactions = /هیچ تراکنشی|بدون (?:ثبت )?تراکنش/u.test(params.message);
+  const explicitRemoval = /(?:حذف|پاک)(?:ش|شون)?\s*(?:کن|شود|بکن)|بردار/u.test(params.message);
+  const choosingRecord = /^(?:همان\s+|همون\s+)?(?:شناسه|ردیف|شماره)[ٔ‌ ]*[۰-۹٠-٩0-9]+[.؟!\s]*$/u.test(params.message.trim());
+  const recordReference = choosingRecord && previousUserMessage ? `${previousUserMessage}\n${params.message}` : params.message;
   const systemInstruction = `تو ایجنت هوشمند مدیریت زندگی شخصی inside اپلیکیشن «تخم سگ زندگیتو درست کنه» هستی.
 ${pageContextHint}
 تاریخ امروز تهران: ${today}
@@ -405,6 +422,8 @@ ${pageContextHint}
 12. برای شخصی‌سازی نمای کلی از customize_home با homeTitle، homeDescription، homeSections (نمایش)، homeHiddenSections (پنهان) و homeMetrics استفاده کن. شناسه‌ها: daily, tasks, habits, finance, goals, projects, career, university, lifestyle, weekly, workspace. ویجت‌های آماری homeMetrics: tasks, finance, goals, projects, habits, daily, workspace. فقط پیشنهاد بده و پیش از تأیید ادعای ثبت نکن.
 13. برای ثبت دریافت واقعی از مشتری، record_receivable_payment با workspaceRecordId و amountToman را فقط وقتی پیشنهاد بده که کاربر مبلغ و ردیف را مشخص کرده باشد. اگر چند طلب برای یک مشتری هست یا مبلغ مبهم است، سؤال بپرس. در زمینهٔ فضاها، تنها از همان اطلاعات برای پاسخ استفاده کن.
 14. update_profile با profile برای واقعیت‌های گفته‌شده (city, major, university, currentTerm, jobTitle, degree, targetCareerPath, longTermVision, experienceTags). create_courses با courseNames برای ثبت همهٔ درس‌های شناخته‌شده. create_project با projectStatus=needs_review برای وضعیت نامعلوم و entryDescription برای سابقه یا توضیح. برای عادت‌های پیشنهادی از save_suggested_habits با habitSuggestions استفاده کن تا خودکار فعال نشوند. برای راه‌اندازی مالی بدون تراکنش، customize_home با finance در homeSections بده. در حالت مقداردهی اولیه هیچ مبلغ یا تراکنشی تولید نکن مگر کاربر صریحاً مبلغ تراکنش واقعی را برای ثبت داده باشد. واقعیت‌ها، موارد تاریخی و پیشنهادها را جدا نگه دار. بعد از پیش‌نمایش فقط یک سؤال ضروری بپرس.
+15. برای تغییر مورد موجود edit_record و برای دستور صریح حذف delete_record را پیشنهاد بده. recordKind یکی از task (وظیفه)، event (رویداد تقویم)، schedule (بلوک هفتگی)، habit، goal، project، transaction، budget، note، course، job، memory، workspace (خود صفحه)، workspace_row (ردیف صفحه) است. recordName عین نام یا عبارت شناسایی فعلی و recordId فقط شماره‌ای است که کاربر صریح گفته. برای ردیف، نام صفحه را در recordPage بیاور یا از صفحهٔ فعال استفاده کن. برای تشخیص مورد تکراری از recordDate یا recordDay استفاده کن. اگر رکورد در زمینه نبود باز هم شناسه را حدس نزن: سرور با recordName جست‌وجو می‌کند. ویرایش را به ساخت مورد جدید تبدیل نکن. برای تغییر عنوان وظیفه و زمان آن از edit_record و برای جابه‌جایی صرفِ وظیفهٔ شناخته‌شده از reschedule_task استفاده کن.
+16. در edit_record فقط فیلدهایی را که کاربر می‌خواهد عوض شوند در recordChanges بنویس. هر مورد field و یکی از textValue، numberValue، boolValue یا clear=true دارد. فیلدهای رایج: وظیفه title, description, dueDateGregorian, scheduledTime, priority, category؛ تقویم title, dateGregorian, startTime, endTime, description؛ برنامهٔ هفتگی title, dayOfWeek, startTime, endTime؛ عادت title, reminderTime, targetPerWeek, isPaused؛ هدف title, description, deadlineGregorian, status؛ پروژه name, description, objective, status, deadlineGregorian؛ تراکنش amountToman, category, description, dateGregorian, txType؛ بودجه limitToman, category, monthJalali؛ یادداشت title, content؛ درس name, professor, credits؛ شغل role, company, status؛ حافظه topic, content؛ صفحه title, description, formTitle, submitLabel؛ ردیف، key واقعی ستون که از کاربر یا تعریف صفحه آمده. اگر اسم ستون فقط فارسی است همان برچسب را بنویس. مثال: «عنوان وظیفهٔ تحویل طرح را گزارش کن» → edit_record, task, recordName=تحویل طرح, recordChanges=[{field:title,textValue:گزارش}]. پیش از تأیید ادعای حذف یا ویرایش نکن.
 
 اقدامات مجاز (actionType):
 - create_task: ساخت وظیفه جدید (taskTitle, taskDateGregorian, taskTime, taskPriority, taskCategory)
@@ -473,9 +492,16 @@ ${JSON.stringify(memory)}`;
     parsed = { reply: rawText, hasProposedAction: false };
   }
 
-  function prepare(raw: Record<string, unknown>) {
+  let recordClarification: string | undefined;
+  async function prepare(raw: Record<string, unknown>): Promise<ProposedAssistantAction | null> {
     const actionType = raw.actionType;
     if (typeof actionType !== 'string') return null;
+    if (actionType === 'edit_record' || actionType === 'delete_record') {
+      const outcome = await (dependencies.prepareRecordChange ?? prepareRecordChange)(params.userId, raw, recordReference, params.activePage);
+      recordClarification ??= outcome.clarification;
+      return outcome.action;
+    }
+    if (explicitRemoval && !/بساز|ایجاد کن|اضافه کن/u.test(params.message) && actionType !== 'revise_workspace') return null;
     if (skipTransactions && ['log_transaction', 'record_receivable_payment'].includes(actionType)) return null;
     if (workspaceActions.has(actionType)) return workspaceProposal(raw, workspace ?? { pages: [], paymentTargets: [] });
     if (actionType === 'remember_fact' && raw.hasProposedAction === true) {
@@ -507,7 +533,8 @@ ${JSON.stringify(memory)}`;
     return action;
   }
 
-  let proposedAction: ProposedAssistantAction | null = prepare(parsed);
+  const hasBatch = parsed.hasProposedAction === true && Array.isArray(parsed.actions) && parsed.actions.length > 0;
+  let proposedAction: ProposedAssistantAction | null = hasBatch ? null : await prepare(parsed);
   let rescheduleBefore: TaskScheduleState | undefined;
   let reply = String(parsed.reply || 'پاسخی دریافت نشد.');
   function prepareHabit(raw: Record<string, unknown>): ProposedAssistantAction | null {
@@ -532,9 +559,9 @@ ${JSON.stringify(memory)}`;
   }
 
   if (parsed.hasProposedAction === true && Array.isArray(parsed.actions) && parsed.actions.length) {
-    const actions = parsed.actions.length <= 24 ? parsed.actions.map((item) =>
+    const actions = parsed.actions.length <= 24 ? await Promise.all(parsed.actions.map((item) =>
       item && typeof item === 'object' && !Array.isArray(item) && item.actionType !== 'reschedule_task'
-        ? prepare({ ...item, hasProposedAction: true }) : null) : [];
+        ? prepare({ ...item, hasProposedAction: true }) : null)) : [];
     const valid = actions.filter((item) => item !== null);
     if (valid.length) {
       proposedAction = groupActions(valid);
@@ -596,6 +623,7 @@ ${JSON.stringify(memory)}`;
     }
   }
   const widgets = normalizeAssistantWidgets(parsed.widgets);
+  if (recordClarification && !proposedAction) reply = recordClarification;
 
   if (proposedAction && !/تأیید|تایید/u.test(reply)) reply = 'پیشنهاد آماده است. اگر درست است، تأیید کن تا اعمال شود.';
 

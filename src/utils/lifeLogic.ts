@@ -430,6 +430,8 @@ export type AssistantActionType =
   | 'add_workspace_records'
   | 'customize_home'
   | 'apply_plan'
+  | 'edit_record'
+  | 'delete_record'
   | 'record_receivable_payment';
 
 export type AssistantWidgetType =
