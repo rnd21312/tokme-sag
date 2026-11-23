@@ -41,9 +41,8 @@ export async function startAcceptanceServer() {
   const pg = await PGlite.create();
   const socket = new PGLiteSocketServer({ db: pg, host: '127.0.0.1', port: 0, maxConnections: 1 });
   const cacheDir = await mkdtemp(join(tmpdir(), 'tokme-acceptance-'));
-  const previousKey = process.env.GEMINI_API_KEY;
-  const authEnv = ['BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DATABASE_URL'] as const;
-  const previousAuthEnv = authEnv.map((name) => process.env[name]);
+  const envNames = ['AVALAI_API_KEY', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DATABASE_URL'] as const;
+  const previousEnv = envNames.map((name) => process.env[name]);
   let vite: ViteDevServer | undefined;
   let http: Server | undefined;
   const originalFetch = globalThis.fetch;
@@ -51,10 +50,8 @@ export async function startAcceptanceServer() {
 
   const close = async () => {
     globalThis.fetch = originalFetch;
-    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = previousKey;
-    authEnv.forEach((name, index) => {
-      const value = previousAuthEnv[index];
+    envNames.forEach((name, index) => {
+      const value = previousEnv[index];
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     });
@@ -97,20 +94,23 @@ export async function startAcceptanceServer() {
       };
     });
     restoreAuth = () => authStub.mock.restore();
-    process.env.GEMINI_API_KEY = 'acceptance-fixture';
+    process.env.AVALAI_API_KEY = 'acceptance-fixture';
     globalThis.fetch = async (input, options) => {
       const url = new URL(input instanceof Request ? input.url : input.toString());
       if (url.hostname === '127.0.0.1') return originalFetch(input, options);
-      if (!url.pathname.endsWith(':generateContent')) throw new Error('External network disabled in acceptance test');
+      if (url.href !== 'https://api.avalai.ir/v1/chat/completions') throw new Error('External network disabled in acceptance test');
       const source = input instanceof Request ? await input.clone().text() : String(options?.body ?? '');
       const modelInput = JSON.parse(source) as {
-        contents: Array<{ parts: Array<{ text?: string }> }>;
-        systemInstruction?: { parts?: Array<{ text?: string }> };
+        model: string;
+        messages: Array<{ role: string; content: string }>;
+        response_format?: { type: string };
       };
-      const prompt = modelInput.contents.at(-1)?.parts[0]?.text ?? '';
-      const context = modelInput.systemInstruction?.parts?.map(({ text }) => text ?? '').join('\n') ?? '';
-      return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(modelFixture(prompt, context)) }] },
-        finishReason: 'STOP' }] });
+      if (modelInput.model !== 'deepseek-flash' || modelInput.response_format?.type !== 'json_object') {
+        throw new Error('Expected DeepSeek Flash JSON output');
+      }
+      const prompt = modelInput.messages.at(-1)?.content ?? '';
+      const context = modelInput.messages.find(({ role }) => role === 'system')?.content ?? '';
+      return Response.json({ choices: [{ message: { content: JSON.stringify(modelFixture(prompt, context)) }, finish_reason: 'stop' }] });
     };
     const { createApiApp } = await import('../../src/server/app.ts');
     const app = createApiApp();
