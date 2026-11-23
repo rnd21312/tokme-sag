@@ -1,6 +1,12 @@
 import type { AssistantWidgetType, ProposedAssistantAction } from '../utils/lifeLogic.ts';
 import type { HomePreferences, WeeklyDraft } from './personalization.ts';
 
+export type ChatRetentionDays = 7 | 30 | 90 | null;
+
+export function isChatRetentionDays(value: unknown): value is ChatRetentionDays {
+  return value === null || value === 7 || value === 30 || value === 90;
+}
+
 export interface TaskScheduleState {
   id: number;
   title: string;
@@ -18,6 +24,8 @@ export interface AssistantTurnContent {
   homePreferences?: HomePreferences;
   weeklyDraft?: WeeklyDraft;
   suggestedHabits?: string[];
+  chatHidden?: true;
+  chatRetentionDays?: ChatRetentionDays;
 }
 
 export interface AssistantMemory {

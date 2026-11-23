@@ -65,6 +65,8 @@ import { toNodeHandler } from 'better-auth/node';
 import { passwordAuth, passwordAuthEnabled } from './passwordAuth.ts';
 import { getPersonalization } from './personalization.ts';
 import { confirmWeeklyBlock, getWeeklyDraft } from './weeklyDraft.ts';
+import { deleteChatHistory, expireChatHistory, getChatRetention, setChatRetention } from './chatHistory.ts';
+import { isChatRetentionDays } from '../types/assistant.ts';
 
 export function createApiApp() {
   const app = express();
@@ -90,6 +92,17 @@ export function createApiApp() {
   });
 
   // Cron job endpoint (Vercel Cron or external scheduler) protected by CRON_SECRET
+  app.get('/api/cron/chat-history', async (req, res) => {
+    const secret = process.env.CRON_SECRET?.trim();
+    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.sendStatus(401);
+    try {
+      res.json({ ok: true, removed: await expireChatHistory() });
+    } catch (error) {
+      console.error('Chat history expiry failed:', error);
+      res.sendStatus(500);
+    }
+  });
+
   app.all('/api/cron/reminders', async (req, res) => {
     const cronSecret = process.env.CRON_SECRET?.trim();
     const authHeader = req.headers.authorization;
@@ -2492,10 +2505,39 @@ export function createApiApp() {
 
   app.get('/api/assistant/chat', async (req: AuthRequest, res) => {
     try {
-      res.json({ turns: await listAssistantTurns(req.dbUser!.id) });
+      const userId = req.dbUser!.id;
+      const [turns, retentionDays] = await Promise.all([listAssistantTurns(userId), getChatRetention(userId)]);
+      res.set('Cache-Control', 'no-store').json({ turns, retentionDays });
     } catch (error) {
       console.error('Assistant history unavailable:', error);
       res.status(500).json({ error: 'تاریخچهٔ گفتگو در دسترس نیست.' });
+    }
+  });
+
+  app.patch('/api/assistant/chat/retention', async (req: AuthRequest, res) => {
+    const days = req.body?.retentionDays;
+    if (!isChatRetentionDays(days)) return res.status(400).json({ error: 'مدت نگهداری گفتگو معتبر نیست.' });
+    try {
+      await setChatRetention(req.dbUser!.id, days);
+      res.json({ retentionDays: days });
+    } catch (error) {
+      console.error('Could not set chat retention:', error);
+      res.status(500).json({ error: 'تنظیم مدت نگهداری ذخیره نشد.' });
+    }
+  });
+
+  app.delete(['/api/assistant/chat', '/api/assistant/chat/:id'], async (req: AuthRequest, res) => {
+    const id = req.params.id === undefined ? undefined : Number(req.params.id);
+    if (id !== undefined && (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647)) {
+      return res.status(400).json({ error: 'شناسهٔ پیام معتبر نیست.' });
+    }
+    try {
+      const removed = await deleteChatHistory(req.dbUser!.id, id);
+      if (id !== undefined && !removed) return res.status(404).json({ error: 'این پیام پیدا نشد.' });
+      res.json({ ok: true, removed });
+    } catch (error) {
+      console.error('Could not delete chat history:', error);
+      res.status(500).json({ error: 'حذف تاریخچه انجام نشد.' });
     }
   });
 

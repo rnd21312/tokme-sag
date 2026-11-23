@@ -14,6 +14,7 @@ import {
   Moon,
   Plus,
   Repeat,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -24,7 +25,7 @@ import {
 } from '../lib/agentActions';
 import { formatToman, toPersianDigits } from '../utils/jalali';
 import { AppPageId, HabitItem, ScheduleBlock, TaskItem } from '../types/life';
-import type { AssistantTurn } from '../types/assistant';
+import { isChatRetentionDays, type AssistantTurn, type ChatRetentionDays } from '../types/assistant';
 import {
   AssistantActionType,
   AssistantWidgetType,
@@ -152,6 +153,13 @@ export const AssistantPage: React.FC<{
   const [historyReady, setHistoryReady] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [historyRetry, setHistoryRetry] = useState(0);
+  const [manageHistory, setManageHistory] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<number | 'all' | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyNotice, setHistoryNotice] = useState('');
+  const [historyMutationError, setHistoryMutationError] = useState('');
+  const [retentionDays, setRetentionDays] = useState<ChatRetentionDays>(null);
+  const [retentionDraft, setRetentionDraft] = useState<ChatRetentionDays>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [liveData, setLiveData] = useState<LiveContextData | null>(null);
   const [input, setInput] = useState('');
@@ -165,10 +173,12 @@ export const AssistantPage: React.FC<{
     if (!active || historyReady) return;
     const controller = new AbortController();
     setHistoryError(false);
-    void apiFetch<{ turns: AssistantTurn[] }>('/api/assistant/chat', { signal: controller.signal })
-      .then(({ turns }) => {
+    void apiFetch<{ turns: AssistantTurn[]; retentionDays: ChatRetentionDays }>('/api/assistant/chat', { signal: controller.signal })
+      .then(({ turns, retentionDays }) => {
         if (controller.signal.aborted) return;
         setMessages([welcomeMessage, ...turns.flatMap(turnMessages)]);
+        setRetentionDays(retentionDays ?? null);
+        setRetentionDraft(retentionDays ?? null);
         setHistoryReady(true);
       })
       .catch(() => {
@@ -176,6 +186,38 @@ export const AssistantPage: React.FC<{
       });
     return () => controller.abort();
   }, [active, historyReady, historyRetry]);
+
+  async function confirmHistoryDelete() {
+    if (deleteTarget === null || historyBusy || loading || applyingId) return;
+    const target = deleteTarget;
+    setHistoryBusy(true);
+    setHistoryMutationError('');
+    setHistoryNotice('');
+    try {
+      await apiFetch(target === 'all' ? '/api/assistant/chat' : `/api/assistant/chat/${target}`, { method: 'DELETE' });
+      setMessages((prev) => target === 'all' ? [welcomeMessage] : prev.filter(({ id }) => id !== `user-${target}` && id !== `assistant-${target}`));
+      setDeleteTarget(null);
+      setHistoryNotice(target === 'all' ? 'تاریخچه پاک شد.' : 'پیام و پاسخ حذف شدند.');
+    } catch (error) {
+      setHistoryMutationError(error instanceof Error ? error.message : 'حذف انجام نشد.');
+    } finally { setHistoryBusy(false); }
+  }
+
+  async function saveChatRetention() {
+    if (historyBusy || retentionDays === retentionDraft) return;
+    setHistoryBusy(true);
+    setHistoryMutationError('');
+    setHistoryNotice('');
+    try {
+      const result = await apiFetch<{ retentionDays: ChatRetentionDays }>('/api/assistant/chat/retention', {
+        method: 'PATCH', body: JSON.stringify({ retentionDays: retentionDraft }),
+      });
+      setRetentionDays(result.retentionDays);
+      setHistoryNotice('مدت نگهداری ذخیره شد.');
+    } catch (error) {
+      setHistoryMutationError(error instanceof Error ? error.message : 'تنظیم ذخیره نشد.');
+    } finally { setHistoryBusy(false); }
+  }
 
   const loadLiveContext = useCallback(async () => {
     try {
@@ -223,7 +265,7 @@ export const AssistantPage: React.FC<{
   const sendMessage = useCallback(
     async (textToSend: string, activePage: string = 'assistant') => {
       const trimmed = textToSend.trim();
-      if (!trimmed || loading || !historyReady) return;
+      if (!trimmed || loading || !historyReady || historyBusy || deleteTarget !== null) return;
 
       setTrayOpen(false);
       const userMsg: ChatMessage = {
@@ -257,17 +299,17 @@ export const AssistantPage: React.FC<{
         setLoading(false);
       }
     },
-    [historyReady, loading]
+    [historyReady, loading, historyBusy, deleteTarget]
   );
 
   useEffect(() => {
-    if (pendingPrompt && consumedPromptRef.current !== pendingPrompt && !loading && historyReady) {
+    if (pendingPrompt && consumedPromptRef.current !== pendingPrompt && !loading && historyReady && !historyBusy && deleteTarget === null) {
       consumedPromptRef.current = pendingPrompt;
       const prompt = pendingPrompt;
       onClearPendingPrompt?.();
       void sendMessage(prompt.text, prompt.page);
     }
-  }, [pendingPrompt, loading, historyReady, onClearPendingPrompt, sendMessage]);
+  }, [pendingPrompt, loading, historyReady, historyBusy, deleteTarget, onClearPendingPrompt, sendMessage]);
 
   const decideAction = async (message: ChatMessage, decision: 'applied' | 'dismissed') => {
     const action = message.proposedAction;
@@ -569,6 +611,47 @@ export const AssistantPage: React.FC<{
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      <div className="flex-none px-4 pt-1">
+        <button type="button" aria-expanded={manageHistory} disabled={!historyReady}
+          className="min-h-11 text-xs font-bold text-[#0E6575] disabled:opacity-50"
+          onClick={() => { setManageHistory(!manageHistory); setHistoryNotice(''); }}>
+          مدیریت گفتگو
+        </button>
+        {manageHistory && <section aria-label="تنظیمات تاریخچه" className="card-surface space-y-2 rounded-2xl p-3 text-sm">
+          <div className="flex items-end gap-2">
+            <label className="min-w-0 flex-1">پاک‌سازی خودکار
+              <select className="input-surface block min-h-11 w-full rounded-lg px-2" disabled={historyBusy}
+                value={retentionDraft ?? 'off'} onChange={(event) => {
+                  const value = event.target.value === 'off' ? null : Number(event.target.value);
+                  if (isChatRetentionDays(value)) setRetentionDraft(value);
+                }}>
+                <option value="off">خاموش</option>
+                <option value="7">بعد از ۷ روز</option>
+                <option value="30">بعد از ۳۰ روز</option>
+                <option value="90">بعد از ۹۰ روز</option>
+              </select>
+            </label>
+            <button className="btn-dark min-h-11 rounded-xl px-3 disabled:opacity-50" type="button"
+              disabled={historyBusy || retentionDays === retentionDraft} onClick={() => void saveChatRetention()}>ذخیره</button>
+          </div>
+          <p className="text-xs text-slate-600">پاک‌سازی روزانه است. کارها، اطلاعات تأییدشده و حافظهٔ جداگانهٔ ایجنت باقی می‌مانند.</p>
+          <button type="button" className="flex min-h-11 items-center gap-1.5 font-bold text-red-700 disabled:opacity-50"
+            disabled={historyBusy || loading || applyingId !== null || !messages.some(({ turnId }) => turnId)}
+            onClick={() => { setHistoryMutationError(''); setDeleteTarget('all'); }}>
+            <Trash2 className="h-4 w-4" aria-hidden="true" /> پاک‌کردن کل تاریخچه
+          </button>
+        </section>}
+        {deleteTarget !== null && <section aria-label="تأیید حذف گفتگو" className="card-surface space-y-2 rounded-2xl p-3 text-sm">
+          <p>{deleteTarget === 'all' ? 'تمام پیام‌ها و پاسخ‌های این گفتگو برای همیشه پاک شوند؟' : 'این پیام و پاسخ ایجنت برای همیشه پاک شوند؟'}</p>
+          <div className="flex gap-2">
+            <button type="button" className="min-h-11 rounded-lg bg-red-700 px-3 font-bold text-white disabled:opacity-50"
+              disabled={historyBusy} onClick={() => void confirmHistoryDelete()}>تأیید حذف</button>
+            <button type="button" className="min-h-11 px-3" disabled={historyBusy} onClick={() => setDeleteTarget(null)}>لغو</button>
+          </div>
+        </section>}
+        {historyMutationError && <p role="alert" className="text-xs text-red-700">{historyMutationError}</p>}
+        {historyNotice && <p role="status" className="text-xs text-[#0E6575]">{historyNotice}</p>}
+      </div>
       {/* Scrollable AI Conversation Stream */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-2 pb-3 space-y-3.5">
         {/* Compact Calm Live Context Strip */}
@@ -621,9 +704,14 @@ export const AssistantPage: React.FC<{
                     <span className="w-6 h-6 rounded-[8px] icon-well-cyan flex items-center justify-center shrink-0">
                       <Bot className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
                     </span>
-                    <span className="text-[11px] font-bold text-[#5B6475]">
+                    <span className="flex-1 text-[11px] font-bold text-[#5B6475]">
                       ایجنت هوشمند
                     </span>
+                    {m.turnId && <button type="button" className="flex min-h-11 min-w-11 items-center justify-center text-[#5B6475] disabled:opacity-50"
+                      aria-label="حذف این پیام و پاسخ" disabled={historyBusy || loading || applyingId !== null || deleteTarget !== null}
+                      onClick={() => { setHistoryMutationError(''); setDeleteTarget(m.turnId!); }}>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>}
                   </div>
                 )}
 
@@ -823,7 +911,7 @@ export const AssistantPage: React.FC<{
 
           <button
             type="submit"
-            disabled={loading || !historyReady || !input.trim()}
+            disabled={loading || !historyReady || historyBusy || deleteTarget !== null || !input.trim()}
             aria-label="ارسال پیام به دستیار"
             className="w-10 h-10 icon-well-dark flex items-center justify-center shrink-0 disabled:opacity-35 active:scale-95 transition-transform"
           >

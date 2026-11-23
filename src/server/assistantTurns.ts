@@ -16,6 +16,7 @@ import { readHomePreferences } from './personalization.ts';
 import { workspaceRows } from './workspaceAssistant.ts';
 import { workspaceDefinition } from '../utils/workspaceValidation.ts';
 import { applyWeeklyDraft, readWeeklyDraft } from './weeklyDraft.ts';
+import { visibleChatTurn } from './chatHistory.ts';
 
 type TurnRow = typeof assistantTurns.$inferSelect;
 type AssistantDatabase = Pick<PgDatabase<PgQueryResultHKT, typeof schema>, 'select' | 'insert' | 'transaction'>;
@@ -42,7 +43,7 @@ function toTurn(row: TurnRow): AssistantTurn {
 }
 
 async function recentTurns(userId: number, limit: number, database: AssistantDatabase) {
-  const rows = await database.select().from(assistantTurns).where(eq(assistantTurns.userId, userId))
+  const rows = await database.select().from(assistantTurns).where(and(eq(assistantTurns.userId, userId), visibleChatTurn))
     .orderBy(desc(assistantTurns.id)).limit(limit);
   return rows.reverse();
 }
@@ -194,7 +195,7 @@ export async function decideAssistantAction(
 ) {
   return database.transaction(async (tx) => {
     const [row] = await tx.select().from(assistantTurns)
-      .where(and(eq(assistantTurns.id, turnId), eq(assistantTurns.userId, userId))).for('update');
+      .where(and(eq(assistantTurns.id, turnId), eq(assistantTurns.userId, userId), visibleChatTurn)).for('update');
     if (!row || (!row.content.reschedule && !row.content.personalAction)) return { status: 'missing' } as const;
     if (row.decision === decision) return { status: 'ok', turn: toTurn(row) } as const;
     if (row.decision || Date.now() - row.createdAt.getTime() >= proposalLifetimeMs) {
