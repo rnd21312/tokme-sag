@@ -28,11 +28,11 @@ import {
 } from '../utils/jalali.ts';
 import {
   analyzeSleepTrend,
-  AssistantWidgetType,
+  type AssistantWidgetType,
   isTaskOverdue,
   normalizeAssistantWidgets,
   normalizeProposedAssistantAction,
-  ProposedAssistantAction,
+  type ProposedAssistantAction,
 } from '../utils/lifeLogic.ts';
 import type { TaskScheduleState } from '../types/assistant.ts';
 import { generateAssistantReply, type AssistantModel } from './assistantModel.ts';

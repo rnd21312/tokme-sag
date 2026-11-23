@@ -33,7 +33,7 @@ import {
   weeklyReviews,
 } from '../db/schema.ts';
 import { deleteUserAccount } from '../db/users.ts';
-import { AuthRequest, requireAuth } from '../middleware/auth.ts';
+import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import {
   addDaysGregorian,
   formatJalaliFull,
